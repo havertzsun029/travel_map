@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type maplibregl from 'maplibre-gl';
+import { Minimize2 } from 'lucide-react';
 import type {
   BasemapProvider,
   LngLat,
@@ -27,13 +28,39 @@ import { exportHighResPng, exportLayeredSvg, type CropRect } from './engine/expo
 import { TopBar } from './components/TopBar';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MapCanvas } from './components/MapCanvas';
-import { RightPanel } from './components/RightPanel';
+import { RightPanel, type InspectorGroup } from './components/RightPanel';
 import type { WorkspaceProps } from './Workspace';
 import { CloudBar } from './CloudBar';
+import { useUiTheme } from './theme';
 import { getAuthToken, initialProject, withLinks, undoGraph } from './cloud';
 
 const LEGACY_STORAGE_KEY = 'routemap-studio-v2-project';
+const LEFT_DRAWER_KEY = 'routemap.ed-left-open';
+const RIGHT_DRAWER_KEY = 'routemap.ed-right-tab';
 const SETTINGS_STORAGE_KEY = 'routemap-studio-v2-settings';
+
+function readEditorPreference(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeEditorPreference(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Keep the editor usable when storage is unavailable.
+  }
+}
+
+function initialInspectorGroup(): InspectorGroup | null {
+  const saved = readEditorPreference(RIGHT_DRAWER_KEY);
+  if (saved === 'hud' || saved === 'style' || saved === 'typography' || saved === 'export') return saved;
+  if (saved === 'none') return null;
+  return window.matchMedia('(min-width: 1280px)').matches ? 'style' : null;
+}
 
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
@@ -104,6 +131,19 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     };
   });
 
+  const [leftOpen, setLeftOpen] = useState(() => readEditorPreference(LEFT_DRAWER_KEY) !== 'false');
+  const [activeGroup, setActiveGroup] = useState(initialInspectorGroup);
+  const [zenMode, setZenMode] = useState(false);
+  const [theme, , toggleTheme] = useUiTheme();
+  const toggleLeft = useCallback(() => setLeftOpen((open) => !open), []);
+  const toggleZen = useCallback(() => setZenMode((active) => !active), []);
+
+  useEffect(() => writeEditorPreference(LEFT_DRAWER_KEY, String(leftOpen)), [leftOpen]);
+  function changeInspectorGroup(group: InspectorGroup | null) {
+    setActiveGroup(group);
+    writeEditorPreference(RIGHT_DRAWER_KEY, group ?? 'none');
+  }
+
   const [title, setTitle] = useState(initial.title);
   const [nodes, setNodes] = useState<MapNode[]>(initial.nodes);
   const [routes, setRoutes] = useState<RouteEdge[]>(initial.routes);
@@ -129,6 +169,11 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const [undoStack, setUndoStack] = useState<Array<{ nodes: MapNode[]; routes: RouteEdge[] }>>([]);
 
   const mapRef = useRef<maplibregl.Map | null>(null);
+  useLayoutEffect(() => {
+    const frame = window.requestAnimationFrame(() => mapRef.current?.resize());
+    return () => window.cancelAnimationFrame(frame);
+  }, [leftOpen, activeGroup, zenMode, viewer]);
+
   const cropRectRef = useRef<CropRect>({ x: 0, y: 0, width: 800, height: 800 });
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -344,11 +389,24 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   // Keyboard shortcuts
   useEffect(() => {
-    if (viewer) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (document.querySelector('.cloud-dialog')) return;
+      if (document.querySelector('.cloud-dialog[open]')) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
-      const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable);
+
+      if (!isInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'Tab' && !e.shiftKey) {
+          e.preventDefault();
+          if (!e.repeat) toggleZen();
+          return;
+        }
+        if (e.key === '[' && !zenMode) {
+          if (!e.repeat) toggleLeft();
+          return;
+        }
+      }
+      if (viewer) return;
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !isInput) {
         e.preventDefault();
@@ -382,7 +440,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, pushUndo, selectedNodeId, selectedRouteId, viewer]);
+  }, [handleUndo, pushUndo, selectedNodeId, selectedRouteId, viewer, toggleLeft, toggleZen, zenMode]);
 
   // Map click add node + automatic reverse geocoding for accurate place naming
   const handleMapClickAddNode = useCallback(
@@ -1087,75 +1145,88 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     }));
   }, []);
 
-  return (
-    <div
-      className={`h-screen w-screen flex flex-col bg-[#0b0b0d] text-zinc-100 font-ui overflow-hidden ${
-        workspace ? 'cloud-editor' : ''
-      } ${viewer ? 'viewer' : ''}`}
-    >
-      {workspace && (
-        <CloudBar
-          workspace={workspace}
-          selected={selectedRouteId}
-          viewport={viewport}
-          hasContent={nodes.length > 0 || routes.length > 0}
-        />
-      )}
-      <TopBar
-        viewer={viewer}
-        shared={shared}
-        title={title}
-        onChangeTitle={setTitle}
-        canUndo={shared ? Boolean(session?.history.length) && !session?.dirty : undoStack.length > 0}
-        onUndo={handleUndo}
-        onLoadSample={() =>
-          applySampleProject(
-            createHongKongSample(),
-            '已载入香港三日示例，正在规划港铁 / 巴士 / 步行路线…'
-          )
-        }
-        onClearAll={handleClearAll}
-        onSaveJson={handleSaveJson}
-        onLoadJson={handleLoadJson}
-      />
+  const renderHeader = (status?: React.ReactNode, actions?: React.ReactNode) => zenMode ? (
+    <button className="studio-button fixed right-3 top-3 z-40 rounded-md border border-[var(--ui-border-strong)] bg-[var(--ui-glass)] px-2 shadow-[var(--ui-shadow)] backdrop-blur-md"
+      onClick={toggleZen}>
+      <Minimize2 size={14} /> 退出净空模式 (Tab)
+    </button>
+  ) : (
+    <TopBar
+      viewer={viewer}
+      leftOpen={leftOpen}
+      onToggleLeft={toggleLeft}
+      onToggleZen={toggleZen}
+      theme={theme}
+      onToggleTheme={toggleTheme}
+      onBack={workspace ? () => { void workspace.open(); } : undefined}
+      cloudStatus={status}
+      cloudActions={actions}
+      shared={shared}
+      title={title}
+      onChangeTitle={setTitle}
+      canUndo={shared ? Boolean(session?.history.length) && !session?.dirty : undoStack.length > 0}
+      onUndo={handleUndo}
+      onLoadSample={() =>
+        applySampleProject(
+          createHongKongSample(),
+          '已载入香港三日示例，正在规划港铁 / 巴士 / 步行路线…'
+        )
+      }
+      onClearAll={handleClearAll}
+      onSaveJson={handleSaveJson}
+      onLoadJson={handleLoadJson}
+    />
+  );
 
-      <div className="editor-panels flex-1 flex min-h-0 overflow-hidden">
-        <LeftSidebar
-          viewer={viewer}
-          nodes={visible.nodes}
-          routes={visible.routes}
-          selectedNodeId={selectedNodeId}
-          selectedRouteId={selectedRouteId}
-          globalSmoothness={styleConfig.smoothness}
-          daysOverride={styleConfig.hud.daysOverride}
-          colorByDay={styleConfig.hud.colorByDay}
-          onSelectNode={selectNode}
-          onSelectRoute={selectRoute}
-          onUpdateNode={handleUpdateNode}
-          onDeleteNode={handleDeleteNode}
-          onFlyToNode={(node) =>
-            mapRef.current?.flyTo({
-              center: [node.lng, node.lat],
-              zoom: Math.max(mapRef.current.getZoom(), 11.5),
-              duration: 550,
-            })
-          }
-          onStartConnectFrom={(nodeId) => {
-            setToolMode('connect');
-            setConnectFromId(nodeId);
-            showToast('请点击另一个站点以完成连线');
-          }}
-          onUpdateRoute={handleUpdateRoute}
-          onDeleteRoute={handleDeleteRoute}
-          onMoveRoute={handleMoveRoute}
-          onSortRoutesByDay={handleSortRoutesByDay}
-          onSortNodesByDay={handleSortNodesByDay}
-          onFetchTransitOptions={handleFetchTransitOptions}
-          onSelectTransitOption={handleSelectTransitOption}
-          onRefetchAllRoutes={() => hydrateMissingRoutes(undefined, true)}
-        />
+  return (
+    <div className={`studio-editor h-screen w-screen flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] font-ui overflow-hidden ${viewer ? 'viewer' : ''}`}>
+      {workspace ? (
+        <CloudBar workspace={workspace} selected={selectedRouteId} viewport={viewport}
+          hasContent={nodes.length > 0 || routes.length > 0}>
+          {renderHeader}
+        </CloudBar>
+      ) : renderHeader()}
+
+      <div className="relative flex-1 flex min-h-0 overflow-hidden">
+        <div className={leftOpen && !zenMode ? 'absolute inset-y-0 left-0 z-30 md:static md:shrink-0' : 'hidden'}>
+          <LeftSidebar
+            viewer={viewer}
+            nodes={visible.nodes}
+            routes={visible.routes}
+            selectedNodeId={selectedNodeId}
+            selectedRouteId={selectedRouteId}
+            globalSmoothness={styleConfig.smoothness}
+            daysOverride={styleConfig.hud.daysOverride}
+            colorByDay={styleConfig.hud.colorByDay}
+            onSelectNode={selectNode}
+            onSelectRoute={selectRoute}
+            onUpdateNode={handleUpdateNode}
+            onDeleteNode={handleDeleteNode}
+            onFlyToNode={(node) =>
+              mapRef.current?.flyTo({
+                center: [node.lng, node.lat],
+                zoom: Math.max(mapRef.current.getZoom(), 11.5),
+                duration: 550,
+              })
+            }
+            onStartConnectFrom={(nodeId) => {
+              setToolMode('connect');
+              setConnectFromId(nodeId);
+              showToast('请点击另一个站点以完成连线');
+            }}
+            onUpdateRoute={handleUpdateRoute}
+            onDeleteRoute={handleDeleteRoute}
+            onMoveRoute={handleMoveRoute}
+            onSortRoutesByDay={handleSortRoutesByDay}
+            onSortNodesByDay={handleSortNodesByDay}
+            onFetchTransitOptions={handleFetchTransitOptions}
+            onSelectTransitOption={handleSelectTransitOption}
+            onRefetchAllRoutes={() => hydrateMissingRoutes(undefined, true)}
+          />
+        </div>
 
         <MapCanvas
+          zenMode={zenMode}
           title={title}
           nodes={visible.nodes}
           routes={visible.routes}
@@ -1201,6 +1272,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
         {!viewer && (
           <RightPanel
+            zenMode={zenMode}
+            activeGroup={activeGroup}
+            onChangeGroup={changeInspectorGroup}
             styleConfig={styleConfig}
             onChangeStyle={(patch) => setStyleConfig((prev) => ({ ...prev, ...patch }))}
             onChangeHud={handleChangeHud}
@@ -1212,8 +1286,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         )}
       </div>
 
-      {toast && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-900/95 border border-amber-300/40 text-xs text-amber-100 shadow-2xl backdrop-blur-md pointer-events-none">
+      {toast && !zenMode && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-md bg-[var(--ui-glass)] border border-[var(--ui-border-strong)] text-xs text-[var(--ui-text)] shadow-[var(--ui-shadow)] backdrop-blur-md pointer-events-none">
           {toast}
         </div>
       )}

@@ -1,18 +1,20 @@
-import React from 'react';
-import {
-  Compass,
-  FolderOpen,
-  Save,
-  Sparkles,
-  FilePlus2,
-  Undo2,
-} from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, Maximize2, Moon, MoreHorizontal, PanelLeft, Sun, Undo2 } from 'lucide-react';
+import type { UiTheme } from '../theme';
 
 interface TopBarProps {
   viewer: boolean;
   shared: boolean;
   title: string;
-  onChangeTitle: (t: string) => void;
+  onChangeTitle: (title: string) => void;
+  leftOpen: boolean;
+  onToggleLeft: () => void;
+  onToggleZen: () => void;
+  theme: UiTheme;
+  onToggleTheme: () => void;
+  onBack?: () => void;
+  cloudStatus?: ReactNode;
+  cloudActions?: ReactNode;
   canUndo: boolean;
   onUndo: () => void;
   onLoadSample: () => void;
@@ -21,111 +23,101 @@ interface TopBarProps {
   onLoadJson: (file: File) => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({
-  viewer,
-  shared,
-  title,
-  onChangeTitle,
-  canUndo,
-  onUndo,
-  onLoadSample,
-  onClearAll,
-  onSaveJson,
-  onLoadJson,
-}) => {
+export function TopBar({
+  viewer, shared, title, onChangeTitle, leftOpen, onToggleLeft, onToggleZen,
+  theme, onToggleTheme, onBack, cloudStatus, cloudActions, canUndo, onUndo, onLoadSample,
+  onClearAll, onSaveJson, onLoadJson,
+}: TopBarProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const themeLabel = theme === 'dark' ? '切换至日间主题' : '切换至夜间主题';
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function closeOutside(event: MouseEvent) {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    }
+    window.addEventListener('mousedown', closeOutside);
+    return () => window.removeEventListener('mousedown', closeOutside);
+  }, [menuOpen]);
+
+  function runFileAction(action: () => void) {
+    setMenuOpen(false);
+    menuButtonRef.current?.focus();
+    action();
+  }
+
   return (
-    <header className="h-12 bg-[#0e0e11] border-b border-zinc-800/85 px-4 flex items-center justify-between shrink-0 z-20">
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-200/20 to-amber-500/10 border border-amber-300/35 flex items-center justify-center">
-            <Compass className="w-4 h-4 text-amber-200" />
-          </div>
-          <span className="brand-text text-xs font-semibold tracking-wider text-zinc-200 uppercase hidden sm:inline">
-            RouteMap Studio <span className="text-amber-300">v2.2</span>
-          </span>
-        </div>
-
-        <span className="text-zinc-700">/</span>
-
+    <header className="z-50 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] px-1 sm:gap-2 sm:px-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        {onBack && (
+          <button className="studio-button studio-icon" title="我的行程" aria-label="我的行程" onClick={onBack}>
+            <ArrowLeft size={16} />
+          </button>
+        )}
+        <button className="studio-button studio-icon" title="展开/收起行程栏 [" aria-label="展开/收起行程栏"
+          aria-expanded={leftOpen} aria-controls="studio-itinerary" onClick={onToggleLeft}>
+          <PanelLeft size={16} />
+        </button>
+        {!onBack && <span className="hidden shrink-0 px-1 text-xs font-semibold sm:inline">RouteMap Studio</span>}
+        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--ui-border-strong)]" />
         <input
           type="text"
+          aria-label="项目标题"
           value={title}
           readOnly={viewer}
           maxLength={256}
           onChange={(e) => onChangeTitle(e.target.value)}
-          className="bg-transparent text-xs text-zinc-100 font-medium px-2 py-1 rounded hover:bg-zinc-900 focus:bg-zinc-900 focus:outline-none border border-transparent focus:border-zinc-700 w-48 sm:w-60 truncate"
+          className="w-full min-w-0 max-w-60 truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium placeholder:text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-2)] focus:border-[var(--ui-border)] focus:bg-[var(--ui-surface-2)]"
           placeholder="未命名旅行路线"
         />
+        {cloudStatus}
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+        {cloudActions}
         {!viewer && (
-          <button
-            onClick={onUndo}
-            disabled={!canUndo}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs text-zinc-300 hover:text-white hover:bg-zinc-800/80 disabled:opacity-35 disabled:pointer-events-none transition"
-            title="撤销 (Cmd+Z)"
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">撤销</span>
+          <button className="studio-button studio-icon" title="撤销 (Ctrl/⌘+Z)" aria-label="撤销" onClick={onUndo} disabled={!canUndo}>
+            <Undo2 size={16} />
           </button>
         )}
-
-        {!viewer && !shared && <div className="w-px h-4 bg-zinc-800 mx-1" />}
-
-        {!shared && (
-          <>
-            <button
-              onClick={onClearAll}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs text-zinc-300 hover:text-white hover:bg-zinc-800/80 transition"
-              title="新建空白画布"
-            >
-              <FilePlus2 className="w-3.5 h-3.5" />
-              <span>新建</span>
-            </button>
-
-            <button
-              onClick={onLoadSample}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs text-amber-200/90 hover:text-amber-100 hover:bg-amber-300/10 transition"
-              title="载入香港三日多交通示例路线"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>示例</span>
-            </button>
-          </>
-        )}
-
-        <div className="w-px h-4 bg-zinc-800 mx-1" />
-
-        <button
-          onClick={onSaveJson}
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs text-zinc-300 hover:text-white hover:bg-zinc-800/80 transition"
-          title="保存工程文件 (.json)"
-        >
-          <Save className="w-3.5 h-3.5" />
-          <span>导出 JSON</span>
+        <div ref={menuRef} className="relative" onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !menuOpen) return;
+          e.stopPropagation();
+          setMenuOpen(false);
+          menuButtonRef.current?.focus();
+        }}>
+          <button ref={menuButtonRef} className="studio-button studio-icon" title="文件菜单" aria-label="文件菜单"
+            aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
+            <MoreHorizontal size={17} />
+          </button>
+          {menuOpen && (
+            <div className="absolute right-0 top-full mt-1 grid w-32 gap-0.5 rounded-md border border-[var(--ui-border-strong)] bg-[var(--ui-surface)] p-1 shadow-[var(--ui-shadow)]">
+              {!viewer && !shared && <>
+                <button className="studio-button justify-start" onClick={() => runFileAction(onClearAll)}>新建空白</button>
+                <button className="studio-button justify-start" onClick={() => runFileAction(onLoadSample)}>加载示例</button>
+              </>}
+              <button className="studio-button justify-start" onClick={() => runFileAction(onSaveJson)}>导出 JSON</button>
+              {!viewer && !shared && (
+                <button className="studio-button justify-start" onClick={() => runFileAction(() => fileRef.current?.click())}>打开 JSON</button>
+              )}
+            </div>
+          )}
+          <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onLoadJson(file);
+            e.target.value = '';
+          }} />
+        </div>
+        <button className="studio-button studio-icon" title={themeLabel} aria-label={themeLabel} onClick={onToggleTheme}>
+          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
         </button>
-
-        {!shared && (
-          <label
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs text-zinc-300 hover:text-white hover:bg-zinc-800/80 cursor-pointer transition"
-            title="读取工程文件 (.json)"
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-            <span>打开</span>
-            <input
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) onLoadJson(f);
-                e.target.value = '';
-              }}
-            />
-          </label>
-        )}
+        <button className="studio-button studio-icon" title="净空画布 (Tab)" aria-label="净空画布" onClick={onToggleZen}>
+          <Maximize2 size={15} />
+        </button>
       </div>
     </header>
   );
-};
+}
