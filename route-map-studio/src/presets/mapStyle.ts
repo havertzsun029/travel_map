@@ -263,7 +263,7 @@ export function isLightColor(hex: string): boolean {
  * AND dense urban transit cities (Hong Kong / Tokyo / Singapore):
  * includes subtle urban rail/subway/transit texture & fine city streets!
  */
-export function createBasemapStyle(style: StyleConfig): StyleSpecification {
+export function createBasemapStyle(style: StyleConfig, cloudTileBase?: string): StyleSpecification {
   const light = isLightColor(style.basemapLandColor);
   const roadOp = Math.max(0, Math.min(1.5, style.basemapRoadOpacity));
   const railOp = Math.max(0, Math.min(1.5, style.basemapRailOpacity ?? 0.65));
@@ -421,56 +421,56 @@ export function createBasemapStyle(style: StyleConfig): StyleSpecification {
             'line-opacity': clampOp(bndOp * 1.15),
           },
         },
-        ...(style.showReferenceLabels
-          ? ([
-              {
-                id: 'ref-place-labels',
-                type: 'symbol',
-                source: 'composite',
-                'source-layer': 'place_label',
-                layout: {
-                  'text-field': [
-                    'coalesce',
-                    ['get', 'name_zh-Hans'],
-                    ['get', 'name_ja'],
-                    ['get', 'name'],
-                  ],
-                  'text-font': ['DIN Pro Regular', 'Arial Unicode MS Regular'],
-                  'text-size': ['interpolate', ['linear'], ['zoom'], 5, 10, 12, 12.5],
-                },
-                paint: {
-                  'text-color': colRefLabel,
-                  'text-halo-color': colRefHalo,
-                  'text-halo-width': 1.2,
-                },
-              },
-              {
-                id: 'ref-transit-labels',
-                type: 'symbol',
-                source: 'composite',
-                'source-layer': 'transit_stop_label',
-                minzoom: 11,
-                layout: {
-                  'text-field': [
-                    'coalesce',
-                    ['get', 'name_zh-Hans'],
-                    ['get', 'name_ja'],
-                    ['get', 'name'],
-                  ],
-                  'text-font': ['DIN Pro Regular', 'Arial Unicode MS Regular'],
-                  'text-size': 10.5,
-                },
-                paint: {
-                  'text-color': 'rgba(251, 191, 36, 0.65)',
-                  'text-halo-color': colRefHalo,
-                  'text-halo-width': 1.2,
-                },
-              },
-            ] as LayerSpecification[])
-          : []),
-      ],
+        {
+          id: 'ref-place-labels',
+          type: 'symbol',
+          source: 'composite',
+          'source-layer': 'place_label',
+          layout: {
+            visibility: style.showReferenceLabels ? 'visible' : 'none',
+            'text-field': [
+              'coalesce',
+              ['get', 'name_zh-Hans'],
+              ['get', 'name_ja'],
+              ['get', 'name'],
+            ],
+            'text-font': ['DIN Pro Regular', 'Arial Unicode MS Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 5, 10, 12, 12.5],
+          },
+          paint: {
+            'text-color': colRefLabel,
+            'text-halo-color': colRefHalo,
+            'text-halo-width': 1.2,
+          },
+        },
+        {
+          id: 'ref-transit-labels',
+          type: 'symbol',
+          source: 'composite',
+          'source-layer': 'transit_stop_label',
+          minzoom: 11,
+          layout: {
+            visibility: style.showReferenceLabels ? 'visible' : 'none',
+            'text-field': [
+              'coalesce',
+              ['get', 'name_zh-Hans'],
+              ['get', 'name_ja'],
+              ['get', 'name'],
+            ],
+            'text-font': ['DIN Pro Regular', 'Arial Unicode MS Regular'],
+            'text-size': 10.5,
+          },
+          paint: {
+            'text-color': 'rgba(251, 191, 36, 0.65)',
+            'text-halo-color': colRefHalo,
+            'text-halo-width': 1.2,
+          },
+        },
+      ] as LayerSpecification[],
     };
   }
+
+  const tileBase = cloudTileBase ? cloudTileBase.replace(/\/+$/, '') : '';
 
   // Default: Free OpenFreeMap Planet vector tiles
   return {
@@ -479,10 +479,12 @@ export function createBasemapStyle(style: StyleConfig): StyleSpecification {
     sources: {
       openmaptiles: {
         type: 'vector',
-        url: 'https://tiles.openfreemap.org/planet',
+        url: tileBase ? `${tileBase}/planet` : 'https://tiles.openfreemap.org/planet',
       },
     },
-    glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+    glyphs: tileBase
+      ? `${tileBase}/fonts/{fontstack}/{range}.pbf`
+      : 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     layers: [
       {
         id: 'background',
@@ -631,64 +633,62 @@ export function createBasemapStyle(style: StyleConfig): StyleSpecification {
           'line-opacity': clampOp(bndOp * 1.15),
         },
       },
-      ...(style.showReferenceLabels
-        ? ([
-            {
-              id: 'ref-place-labels',
-              type: 'symbol',
-              source: 'openmaptiles',
-              'source-layer': 'place',
-              filter: [
-                'in',
-                'class',
-                'city',
-                'town',
-                'village',
-                'suburb',
-                'quarter',
-                'neighbourhood',
-              ],
-              layout: {
-                'text-field': [
-                  'coalesce',
-                  ['get', 'name:zh'],
-                  ['get', 'name:ja'],
-                  ['get', 'name'],
-                ],
-                'text-font': ['Noto Sans Regular'],
-                'text-size': ['interpolate', ['linear'], ['zoom'], 5, 10, 12, 12],
-              },
-              paint: {
-                'text-color': colRefLabel,
-                'text-halo-color': colRefHalo,
-                'text-halo-width': 1.2,
-              },
-            },
-            {
-              id: 'ref-poi-transit',
-              type: 'symbol',
-              source: 'openmaptiles',
-              'source-layer': 'poi',
-              minzoom: 11,
-              filter: ['in', 'class', 'railway', 'ferry_terminal', 'bus'],
-              layout: {
-                'text-field': [
-                  'coalesce',
-                  ['get', 'name:zh'],
-                  ['get', 'name:ja'],
-                  ['get', 'name'],
-                ],
-                'text-font': ['Noto Sans Regular'],
-                'text-size': 10.5,
-              },
-              paint: {
-                'text-color': 'rgba(251, 191, 36, 0.7)',
-                'text-halo-color': colRefHalo,
-                'text-halo-width': 1.2,
-              },
-            },
-          ] as LayerSpecification[])
-        : []),
-    ],
+      {
+        id: 'ref-place-labels',
+        type: 'symbol',
+        source: 'openmaptiles',
+        'source-layer': 'place',
+        filter: [
+          'in',
+          'class',
+          'city',
+          'town',
+          'village',
+          'suburb',
+          'quarter',
+          'neighbourhood',
+        ],
+        layout: {
+          visibility: style.showReferenceLabels ? 'visible' : 'none',
+          'text-field': [
+            'coalesce',
+            ['get', 'name:zh'],
+            ['get', 'name:ja'],
+            ['get', 'name'],
+          ],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 5, 10, 12, 12],
+        },
+        paint: {
+          'text-color': colRefLabel,
+          'text-halo-color': colRefHalo,
+          'text-halo-width': 1.2,
+        },
+      },
+      {
+        id: 'ref-poi-transit',
+        type: 'symbol',
+        source: 'openmaptiles',
+        'source-layer': 'poi',
+        minzoom: 11,
+        filter: ['in', 'class', 'railway', 'ferry_terminal', 'bus'],
+        layout: {
+          visibility: style.showReferenceLabels ? 'visible' : 'none',
+          'text-field': [
+            'coalesce',
+            ['get', 'name:zh'],
+            ['get', 'name:ja'],
+            ['get', 'name'],
+          ],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 10.5,
+        },
+        paint: {
+          'text-color': 'rgba(251, 191, 36, 0.7)',
+          'text-halo-color': colRefHalo,
+          'text-halo-width': 1.2,
+        },
+      },
+    ] as LayerSpecification[],
   };
 }

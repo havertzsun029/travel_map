@@ -73,6 +73,8 @@ interface MapCanvasProps {
   onViewportChange: (center: LngLat, zoom: number) => void;
   onMapReady: (map: maplibregl.Map | null) => void;
   onCropRectChange: (rect: CropRect) => void;
+  cloudTileBase?: string;
+  cloudToken?: string;
 }
 
 type DragState =
@@ -117,6 +119,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   onViewportChange,
   onMapReady,
   onCropRectChange,
+  cloudTileBase,
+  cloudToken,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -128,7 +132,24 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const [previewSearchResult, setPreviewSearchResult] = useState<SearchResult | null>(null);
   const dragRef = useRef<DragState>(null);
 
-  const styleStructureKey = `${styleConfig.basemapProvider}|${styleConfig.mapboxToken}|${styleConfig.showReferenceLabels}`;
+  const cloudTokenRef = useRef(cloudToken);
+  cloudTokenRef.current = cloudToken;
+  const cloudTileBaseRef = useRef(cloudTileBase);
+  cloudTileBaseRef.current = cloudTileBase;
+  const styleConfigRef = useRef(styleConfig);
+  styleConfigRef.current = styleConfig;
+
+  const styleStructureKey = `${styleConfig.basemapProvider}|${styleConfig.mapboxToken}|${cloudTileBase ?? ''}`;
+  const basemapPaintKey = [
+    styleConfig.basemapProvider,
+    styleConfig.mapboxToken,
+    styleConfig.showReferenceLabels ? '1' : '0',
+    styleConfig.basemapLandColor,
+    styleConfig.basemapWaterColor,
+    styleConfig.basemapRoadOpacity,
+    styleConfig.basemapRailOpacity,
+    styleConfig.basemapBoundaryOpacity,
+  ].join('|');
   const prevStructureKeyRef = useRef<string>(styleStructureKey);
 
   useEffect(() => {
@@ -136,7 +157,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: createBasemapStyle(styleConfig),
+      style: createBasemapStyle(styleConfigRef.current, cloudTileBaseRef.current),
       center: initialViewport.center,
       zoom: initialViewport.zoom,
       pitchWithRotate: false,
@@ -144,6 +165,18 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       attributionControl: false,
       preserveDrawingBuffer: true,
       antialias: true,
+      maxTileCacheSize: 256,
+      transformRequest: (url: string) => {
+        const base = cloudTileBaseRef.current;
+        const tok = cloudTokenRef.current;
+        if (base && tok && url.startsWith(base)) {
+          return {
+            url,
+            headers: { Authorization: `Bearer ${tok}` },
+          };
+        }
+        return { url };
+      },
     } as any);
 
     mapRef.current = map;
@@ -184,15 +217,18 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     const map = mapRef.current;
     if (!map) return;
 
+    const latestStyle = styleConfigRef.current;
+    const latestCloudBase = cloudTileBaseRef.current;
+
     if (prevStructureKeyRef.current !== styleStructureKey) {
       prevStructureKeyRef.current = styleStructureKey;
-      map.setStyle(createBasemapStyle(styleConfig));
+      map.setStyle(createBasemapStyle(latestStyle, latestCloudBase));
       return;
     }
 
     if (!map.isStyleLoaded()) return;
 
-    const fullStyle = createBasemapStyle(styleConfig);
+    const fullStyle = createBasemapStyle(latestStyle, latestCloudBase);
     for (const layer of fullStyle.layers) {
       if (!map.getLayer(layer.id) || !('paint' in layer) || !layer.paint) continue;
       for (const [prop, val] of Object.entries(layer.paint)) {
@@ -203,15 +239,18 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         }
       }
     }
-  }, [
-    styleStructureKey,
-    styleConfig.basemapLandColor,
-    styleConfig.basemapWaterColor,
-    styleConfig.basemapRoadOpacity,
-    styleConfig.basemapRailOpacity,
-    styleConfig.basemapBoundaryOpacity,
-    styleConfig,
-  ]);
+
+    const refVisibility = latestStyle.showReferenceLabels ? 'visible' : 'none';
+    for (const id of ['ref-place-labels', 'ref-poi-transit', 'ref-transit-labels']) {
+      if (map.getLayer(id)) {
+        try {
+          map.setLayoutProperty(id, 'visibility', refVisibility);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [styleStructureKey, basemapPaintKey]);
 
   const cropRect = useMemo(
     () => computeCropRect(viewportSize.width, viewportSize.height, styleConfig.aspectRatio),

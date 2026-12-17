@@ -12,10 +12,16 @@ export type CloudDoc = {
   id: string; role: Role; shared: boolean; revision: number; data: Graph | ProjectData;
   links: Link[]; members: { username: string; role: Role }[];
 };
+export type TileCacheStatus = {
+  cached: number; total: number; syncing: boolean; bytes: number; done?: number;
+};
 
 const sessionKey = 'routemap.session';
 export function token() {
   return sessionStorage.getItem(sessionKey);
+}
+export function getAuthToken() {
+  return token();
 }
 export function setToken(value?: string) {
   if (value) sessionStorage.setItem(sessionKey, value);
@@ -39,6 +45,14 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     throw new ApiError(result.error, response.status);
   }
   return result;
+}
+
+export function tileStatus(id: string) {
+  return api<TileCacheStatus>(`/projects/${id}/tiles`);
+}
+
+export function cacheTiles(id: string, viewport?: { center: [number, number]; zoom: number }) {
+  return api<TileCacheStatus>(`/projects/${id}/tiles/cache`, viewport ? { viewport } : {});
 }
 
 export function initialProject(doc: CloudDoc): ProjectData {

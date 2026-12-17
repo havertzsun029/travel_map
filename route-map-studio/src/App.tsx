@@ -30,7 +30,7 @@ import { MapCanvas } from './components/MapCanvas';
 import { RightPanel } from './components/RightPanel';
 import type { WorkspaceProps } from './Workspace';
 import { CloudBar } from './CloudBar';
-import { initialProject, withLinks, undoGraph } from './cloud';
+import { getAuthToken, initialProject, withLinks, undoGraph } from './cloud';
 
 const LEGACY_STORAGE_KEY = 'routemap-studio-v2-project';
 const SETTINGS_STORAGE_KEY = 'routemap-studio-v2-settings';
@@ -1093,7 +1093,14 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         workspace ? 'cloud-editor' : ''
       } ${viewer ? 'viewer' : ''}`}
     >
-      {workspace && <CloudBar workspace={workspace} selected={selectedRouteId} />}
+      {workspace && (
+        <CloudBar
+          workspace={workspace}
+          selected={selectedRouteId}
+          viewport={viewport}
+          hasContent={nodes.length > 0 || routes.length > 0}
+        />
+      )}
       <TopBar
         viewer={viewer}
         shared={shared}
@@ -1188,6 +1195,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
           onCropRectChange={(rect) => {
             cropRectRef.current = rect;
           }}
+          cloudTileBase={session ? `${location.origin}/api/tiles` : undefined}
+          cloudToken={session ? (getAuthToken() ?? undefined) : undefined}
         />
 
         {!viewer && (

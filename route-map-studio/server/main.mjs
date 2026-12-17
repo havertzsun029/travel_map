@@ -6,8 +6,9 @@ import { promisify } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { openDatabase } from './database.mjs';
+import { openDatabase, resolveTileCacheDir } from './database.mjs';
 import { applyEdits, extractSegment, project, requireThat, validateGraph } from './graph.mjs';
+import { createTileManager, fontKey, isGzip, pbfKey } from './tiles.mjs';
 
 const app = express();
 const server = createServer(app);
@@ -20,6 +21,7 @@ const username = z.string().trim().toLowerCase().regex(/^[\p{L}\p{N}_.-]{2,32}$/
 const credentials = z.object({ username, password: z.string().min(8).max(128) });
 const revision = z.int().positive();
 let db;
+let tileManager;
 
 async function one(conn, sql, values) {
   return (await conn.query(sql, values)).rows[0];
@@ -151,6 +153,9 @@ app.post('/api/projects', async (req, res) => {
   const id = randomUUID();
   await db.query('INSERT INTO documents (id,owner,shared,data) VALUES ($1,$2,false,$3)',
     [id, req.user.id, JSON.stringify(data)]);
+  if ((data.nodes?.length ?? 0) > 0 || (data.routes?.length ?? 0) > 0) {
+    tileManager?.scheduleProjectSync(id, data);
+  }
   notify([req.user.id]);
   res.json({ id });
 });
@@ -175,10 +180,14 @@ function mutate(path, operation) {
       const doc = await load(tx, req.params.id, account, true);
       requireThat(doc.role === 'owner' || (doc.role === 'editor' && path === '/save'), 403, '没有编辑权限');
       const targets = await audience(tx, doc);
-      const response = await operation(tx, doc, req.body, targets);
-      return { targets, response };
+      const syncs = [];
+      const response = await operation(tx, doc, req.body, targets, syncs);
+      return { targets, response, syncs };
     });
     notify(outcome.targets);
+    for (const item of outcome.syncs) {
+      tileManager?.scheduleProjectSync(item.id, item.data);
+    }
     res.json(outcome.response);
   });
 }
@@ -190,18 +199,22 @@ async function update(tx, doc, data, clocks = {}) {
     WHERE id=$1`, [doc.id, JSON.stringify(data), JSON.stringify(clocks)]);
   return { revision: doc.revision + 1 };
 }
-mutate('/save', async (tx, doc, body) => {
+mutate('/save', async (tx, doc, body, _targets, syncs) => {
   if (!doc.shared) {
     checkVersion(doc, body);
-    return update(tx, doc, validateGraph(project.parse(body.data)));
+    const saved = validateGraph(project.parse(body.data));
+    const result = await update(tx, doc, saved);
+    syncs.push({ id: doc.id, data: saved });
+    return result;
   }
   const next = applyEdits(doc, body);
   const result = await update(tx, doc, next.data, next.clocks);
+  syncs.push({ id: doc.id, data: next.data });
   // Include the canonical graph when another edit landed while this tab was editing.
   if (body.base !== doc.revision) return { ...result, merged: next.data };
   return result;
 });
-mutate('/share', async (tx, doc, body) => {
+mutate('/share', async (tx, doc, body, _targets, syncs) => {
   requireThat(!doc.shared, 400, '请从个人行程中选择路段');
   checkVersion(doc, body);
   const { personal, segment } = extractSegment(doc.data, body);
@@ -210,6 +223,7 @@ mutate('/share', async (tx, doc, body) => {
     [id, doc.owner, JSON.stringify(segment)]);
   await tx.query('INSERT INTO links(project,segment) VALUES ($1,$2)', [doc.id, id]);
   await update(tx, doc, personal);
+  syncs.push({ id, data: segment }, { id: doc.id, data: personal });
   return { id };
 });
 mutate('/members', async (tx, doc, body, targets) => {
@@ -246,6 +260,86 @@ mutate('/links', async (tx, doc, body) => {
   return update(tx, doc, doc.data);
 });
 
+app.delete('/api/projects/:id', async (req, res) => {
+  const account = req.user.id;
+  const outcome = await db.transaction(async tx => {
+    const doc = await load(tx, req.params.id, account, true);
+    requireThat(doc.role === 'owner', 403, '仅所有者可删除行程');
+    const targets = await audience(tx, doc);
+    if (doc.shared) {
+      const linkers = await tx.query(
+        'SELECT DISTINCT d.owner FROM links l JOIN documents d ON d.id=l.project WHERE l.segment=$1',
+        [doc.id]
+      );
+      for (const row of linkers.rows) targets.push(row.owner);
+    }
+    const tileKeys = await tileManager.releaseProjectTiles(doc.id, tx);
+    await tx.query('DELETE FROM members WHERE doc=$1', [doc.id]);
+    await tx.query('DELETE FROM links WHERE project=$1 OR segment=$1', [doc.id]);
+    await tx.query('DELETE FROM documents WHERE id=$1', [doc.id]);
+    return { targets, tileKeys };
+  });
+  notify(outcome.targets);
+  await tileManager.gcOrphanTiles(outcome.tileKeys);
+  res.json({});
+});
+
+const tileCacheViewportSchema = z.object({
+  viewport: z.object({
+    center: z.tuple([z.number().finite(), z.number().finite()]),
+    zoom: z.number().finite(),
+  }).optional(),
+}).optional();
+
+app.get('/api/projects/:id/tiles', async (req, res) => {
+  const doc = await load(db, req.params.id, req.user.id);
+  res.json(await tileManager.getProjectTileStatus(doc.id));
+});
+
+app.post('/api/projects/:id/tiles/cache', async (req, res) => {
+  const doc = await load(db, req.params.id, req.user.id);
+  requireThat(doc.role === 'owner' || doc.role === 'editor', 403, '没有编辑权限');
+  const parsed = tileCacheViewportSchema.parse(req.body ?? {});
+  const viewport = parsed?.viewport;
+  if (req.query.wait === '1') {
+    await tileManager.syncProjectTiles(doc.id, doc.data, viewport);
+  } else {
+    void tileManager.syncProjectTiles(doc.id, doc.data, viewport).catch(() => {});
+  }
+  res.json(await tileManager.getProjectTileStatus(doc.id));
+});
+
+app.get('/api/tiles/planet', async (req, res) => {
+  const publicBaseUrl = `${req.protocol}://${req.get('host')}/api/tiles`;
+  const planet = await tileManager.getPlanetJson(publicBaseUrl);
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.json(planet);
+});
+
+app.get('/api/tiles/pbf/:z/:x/:y.pbf', async (req, res) => {
+  const key = pbfKey(req.params.z, req.params.x, req.params.y);
+  const result = await tileManager.getTile(key);
+  res.set('Cache-Control', 'private, max-age=86400');
+  if (result.status === 204 || !result.buf) {
+    return res.status(204).end();
+  }
+  res.set('Content-Type', 'application/x-protobuf');
+  if (isGzip(result.buf)) res.set('Content-Encoding', 'gzip');
+  res.status(200).send(result.buf);
+});
+
+app.get('/api/tiles/fonts/:fontstack/:range.pbf', async (req, res) => {
+  const key = fontKey(req.params.fontstack, req.params.range);
+  const result = await tileManager.getTile(key);
+  res.set('Cache-Control', 'private, max-age=604800');
+  if (result.status === 204 || !result.buf) {
+    return res.status(204).end();
+  }
+  res.set('Content-Type', 'application/x-protobuf');
+  if (isGzip(result.buf)) res.set('Content-Encoding', 'gzip');
+  res.status(200).send(result.buf);
+});
+
 app.use((err, req, res, next) => {
   if (err instanceof z.ZodError) return res.status(400).json({ error: '请检查输入或工程数据格式' });
   if (err.code === '23505') return res.status(409).json({ error: '记录已存在' });
@@ -260,9 +354,15 @@ app.get(['/', '/index.html'], async (req, res) => {
 });
 app.use(express.static(dist));
 
+server.on('close', () => {
+  tileManager?.close();
+});
+
 server.listen(port, '127.0.0.1', async () => {
   try {
     db = await openDatabase();
+    const cacheDir = db.tileCacheDir || resolveTileCacheDir();
+    tileManager = createTileManager({ db, cacheDir });
     const address = server.address();
     process.send?.(address.port);
     console.log('RouteMap Studio ready on 127.0.0.1:' + address.port);
@@ -272,6 +372,7 @@ server.listen(port, '127.0.0.1', async () => {
   }
 });
 async function shutdown() {
+  tileManager?.close();
   server.close();
   for (const socket of sockets.clients) socket.terminate();
   await db?.close();

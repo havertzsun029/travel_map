@@ -65,6 +65,8 @@
 .cloud nav button { padding: 4px 10px; }
 .cloud .account { margin-left: auto; color: #c4c4cc; }
 .cloud .save-state { color: #99d9c2; }
+.cloud .tile-hint { color: #8c8c96; }
+.cloud .tile-status { color: #f3d796; }
 .cloud .cloud-dialog { position: fixed; display: grid; place-items: center; inset: 0; margin: 0;
   width: 100%; height: 100%; max-width: none; max-height: none; background: #0009; z-index: 80;
   color: inherit; padding: 16px; }
@@ -93,7 +95,7 @@
   .cloud-editor .editor-panels > aside:first-child { width: 100%; height: 40%; overflow-y: auto; }
   .cloud-editor .editor-panels > .map-editor { min-height: 0; }
   .cloud nav { gap: 5px; }
-  .cloud .account { display: none; }
+  .cloud .account, .cloud .tile-hint { display: none; }
   .cloud .panel { padding: 22px 14px; }
   .cloud .row { flex-wrap: wrap; }
   .cloud select { padding: 8px; }

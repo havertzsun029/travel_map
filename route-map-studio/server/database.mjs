@@ -23,19 +23,34 @@ const schema = `
     project uuid REFERENCES documents, segment uuid REFERENCES documents,
     day integer, PRIMARY KEY(project,segment)
   );
+  CREATE TABLE IF NOT EXISTS project_tiles (
+    doc_id uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    tile_key text NOT NULL,
+    PRIMARY KEY (doc_id, tile_key)
+  );
   CREATE INDEX IF NOT EXISTS owner_docs ON documents(owner);
   CREATE INDEX IF NOT EXISTS member_docs ON members(account);
+  CREATE INDEX IF NOT EXISTS project_tiles_key ON project_tiles (tile_key);
 `;
 
+export function resolveTileCacheDir() {
+  if (process.env.ROUTEMAP_TILE_CACHE) return process.env.ROUTEMAP_TILE_CACHE;
+  if (process.env.ROUTEMAP_DATA) return join(process.env.ROUTEMAP_DATA, 'tile-cache');
+  return join(homedir(), '.routemap-studio-pg', 'tile-cache');
+}
+
 export async function openDatabase() {
+  const tileCacheDir = resolveTileCacheDir();
   if (!process.env.DATABASE_URL) {
     const db = new PGlite(process.env.ROUTEMAP_DATA || join(homedir(), '.routemap-studio-pg'));
     await db.exec(schema);
+    db.tileCacheDir = tileCacheDir;
     return db;
   }
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   await pool.query(schema);
   return {
+    tileCacheDir,
     query: (sql, params) => pool.query(sql, params),
     close: () => pool.end(),
     async transaction(work) {

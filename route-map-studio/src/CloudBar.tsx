@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Link2, Users } from 'lucide-react';
-import { api, type Role } from './cloud';
+import { api, cacheTiles, tileStatus, type Role, type TileCacheStatus } from './cloud';
 import { DAY_OPTIONS } from './presets/mapStyle';
+import type { LngLat } from './types';
 import type { WorkspaceProps } from './Workspace';
 
 const labels = { owner: '所有者', editor: '可编辑', viewer: '只读' };
@@ -9,12 +10,72 @@ function problem(error: unknown) {
   return error instanceof Error ? error.message : '请求失败，请重试';
 }
 
-export function CloudBar({ workspace, selected }: { workspace: WorkspaceProps; selected: string | null }) {
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function CloudBar({
+  workspace,
+  selected,
+  viewport,
+  hasContent,
+}: {
+  workspace: WorkspaceProps;
+  selected: string | null;
+  viewport: { center: LngLat; zoom: number };
+  hasContent: boolean;
+}) {
   const { session, library, online, open } = workspace;
   const { doc } = session;
   const [panel, setPanel] = useState<'share' | 'links' | 'members'>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tiles, setTiles] = useState<TileCacheStatus | null>(null);
+  const [cachingTiles, setCachingTiles] = useState(false);
+  const prevStatusRef = useRef(session.status);
+
+  useEffect(() => {
+    let cancelled = false;
+    void tileStatus(doc.id)
+      .then((res) => { if (!cancelled) setTiles(res); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [doc.id]);
+
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = session.status;
+    if (prev !== '已保存' && session.status === '已保存' && hasContent) {
+      const timer = window.setTimeout(() => {
+        void tileStatus(doc.id).then(setTiles).catch(() => {});
+      }, 1000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [session.status, doc.id, hasContent]);
+
+  useEffect(() => {
+    if (!tiles?.syncing) return;
+    const timer = window.setInterval(() => {
+      void tileStatus(doc.id).then(setTiles).catch(() => {});
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [tiles?.syncing, doc.id]);
+
+  async function handleCacheTiles() {
+    if (doc.role === 'viewer' || cachingTiles) return;
+    setCachingTiles(true);
+    try {
+      if (session.dirty) await session.flush();
+      const next = await cacheTiles(doc.id, viewport);
+      setTiles(next);
+    } catch {
+      // ignore transient tile cache errors
+    } finally {
+      setCachingTiles(false);
+    }
+  }
   const graph = session.draft;
   const names = new Map(graph.nodes.map(n => [n.id, n.name]));
   const [chosen, setChosen] = useState<string[]>([]);
@@ -50,6 +111,24 @@ export function CloudBar({ workspace, selected }: { workspace: WorkspaceProps; s
       {session.message && <span role="alert">{session.message}</span>}
       {conflict && <button onClick={() => session.refresh(true)}>丢弃本地修改并加载最新版本</button>}
       {doc.role !== 'viewer' && !conflict && <button onClick={() => session.flush()}>立即保存</button>}
+      {!hasContent ? (
+        <span className="tile-hint">添加路线后自动存底图</span>
+      ) : tiles?.syncing ? (
+        <span className="tile-status">缓存底图 {tiles.done ?? tiles.cached}/{tiles.total}...</span>
+      ) : tiles && tiles.cached > 0 ? (
+        doc.role !== 'viewer' ? (
+          <button type="button" disabled={cachingTiles} onClick={handleCacheTiles}
+            title="点击将当前视野与缩放级别加入项目底图缓存">
+            底图已存 {tiles.cached} 块 ({formatBytes(tiles.bytes)})
+          </button>
+        ) : (
+          <span className="tile-status">底图已存 {tiles.cached} 块 ({formatBytes(tiles.bytes)})</span>
+        )
+      ) : (
+        doc.role !== 'viewer' && (
+          <button type="button" disabled={cachingTiles} onClick={handleCacheTiles}>缓存项目底图</button>
+        )
+      )}
       <span className="account">{library.username}</span>
       {!doc.shared && <>
         <button onClick={() => { setError(''); setLink(linked[0]?.id ?? ''); setPanel('links'); }}>
