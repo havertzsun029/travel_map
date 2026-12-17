@@ -40,6 +40,7 @@ import {
 } from '../engine/distance';
 
 interface LeftSidebarProps {
+  viewer: boolean;
   nodes: MapNode[];
   routes: RouteEdge[];
   selectedNodeId: string | null;
@@ -134,6 +135,7 @@ function ModeIcon({ mode, className = 'w-3.5 h-3.5' }: { mode: RouteMode; classN
 }
 
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
+  viewer,
   nodes,
   routes,
   selectedNodeId,
@@ -161,10 +163,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
-  const selectedNode = selectedNodeId ? nodeMap.get(selectedNodeId) ?? null : null;
-  const selectedRoute = selectedRouteId
-    ? routes.find((r) => r.id === selectedRouteId) ?? null
-    : null;
+  const selectedNode =
+    !viewer && selectedNodeId && !selectedNodeId.startsWith('link:')
+      ? nodeMap.get(selectedNodeId) ?? null
+      : null;
+  const selectedRoute =
+    !viewer && selectedRouteId && !selectedRouteId.startsWith('link:')
+      ? routes.find((r) => r.id === selectedRouteId) ?? null
+      : null;
 
   const stats = useMemo(
     () => computeTripStats(nodes, routes, daysOverride),
@@ -463,7 +469,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </div>
 
           {/* Public Transit Manual Selection & Customization Panel */}
-          {selectedRoute.mode === 'transit' && (
+          {selectedRoute.mode === 'transit' && !viewer && !selectedRoute.id.startsWith('link:') && (
             <div className="rounded-lg bg-zinc-950/80 border border-zinc-800/90 p-2 space-y-2">
               <div className="flex items-center justify-between text-[10px]">
                 <span className="text-amber-200/90 font-medium">公共交通路线选择与修改</span>
@@ -673,7 +679,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {activeTab === 'nodes' ? (
           <>
-            {nodes.length > 1 && (
+            {!viewer && nodes.length > 1 && (
               <div className="px-1 pb-1 flex justify-end">
                 <button
                   onClick={onSortNodesByDay}
@@ -735,30 +741,38 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onUpdateNode(node.id, {
-                            tier: node.tier === 'major' ? 'minor' : 'major',
-                          });
-                        }}
-                        className={`px-1.5 py-0.5 rounded text-[10px] transition ${
-                          node.tier === 'major'
-                            ? 'bg-amber-300/20 text-amber-200'
-                            : 'bg-zinc-800/80 text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {node.tier === 'major' ? '主要' : '次要'}
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteNode(node.id);
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-500/20 text-zinc-500 hover:text-red-300 transition"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                      {node.id.startsWith('link:') ? (
+                        <span className="text-xs text-amber-200">共享</span>
+                      ) : (
+                        !viewer && (
+                          <>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUpdateNode(node.id, {
+                                  tier: node.tier === 'major' ? 'minor' : 'major',
+                                });
+                              }}
+                              className={`px-1.5 py-0.5 rounded text-[10px] transition ${
+                                node.tier === 'major'
+                                  ? 'bg-amber-300/20 text-amber-200'
+                                  : 'bg-zinc-800/80 text-zinc-400 hover:text-zinc-200'
+                              }`}
+                            >
+                              {node.tier === 'major' ? '主要' : '次要'}
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteNode(node.id);
+                              }}
+                              className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-500/20 text-zinc-500 hover:text-red-300 transition"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </>
+                        )
+                      )}
                     </div>
                   </div>
                 );
@@ -767,7 +781,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </>
         ) : (
           <>
-            {routes.length > 0 && (
+            {!viewer && routes.some((r) => !r.id.startsWith('link:')) && (
               <div className="px-1 pb-1.5 flex items-center justify-between gap-2">
                 <button
                   onClick={onSortRoutesByDay}
@@ -799,13 +813,19 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 const from = nodeMap.get(edge.fromId);
                 const to = nodeMap.get(edge.toId);
                 const selected = edge.id === selectedRouteId;
+                const isLink = edge.id.startsWith('link:');
+                const canReorder = !viewer && !isLink;
+                const canMoveUp = canReorder && idx > 0 && !routes[idx - 1]?.id.startsWith('link:');
+                const canMoveDown =
+                  canReorder && idx < routes.length - 1 && !routes[idx + 1]?.id.startsWith('link:');
                 const distKm = getEdgeDistanceKm(edge, nodeMap);
                 const prevDay = idx > 0 ? routes[idx - 1].day : undefined;
                 const showDayHeader =
                   (edge.day !== undefined || idx > 0) &&
                   (idx === 0 ? edge.day !== undefined : edge.day !== prevDay);
                 const isDragging = dragRouteIdx === idx;
-                const isDropTarget = dropTargetIdx === idx && dragRouteIdx !== null && dragRouteIdx !== idx;
+                const isDropTarget =
+                  canReorder && dropTargetIdx === idx && dragRouteIdx !== null && dragRouteIdx !== idx;
 
                 return (
                   <React.Fragment key={edge.id}>
@@ -818,13 +838,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       </div>
                     )}
                     <div
-                      draggable
+                      draggable={canReorder}
                       onDragStart={(e) => {
+                        if (!canReorder) {
+                          e.preventDefault();
+                          return;
+                        }
                         setDragRouteIdx(idx);
                         e.dataTransfer.effectAllowed = 'move';
                         e.dataTransfer.setData('text/plain', String(idx));
                       }}
                       onDragOver={(e) => {
+                        if (!canReorder || dragRouteIdx === null) return;
                         e.preventDefault();
                         e.dataTransfer.dropEffect = 'move';
                         if (dropTargetIdx !== idx) setDropTargetIdx(idx);
@@ -834,7 +859,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       }}
                       onDrop={(e) => {
                         e.preventDefault();
-                        if (dragRouteIdx !== null && dragRouteIdx !== idx) {
+                        if (canReorder && dragRouteIdx !== null && dragRouteIdx !== idx) {
                           onMoveRoute(dragRouteIdx, idx);
                         }
                         setDragRouteIdx(null);
@@ -857,12 +882,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="text-zinc-600 group-hover:text-zinc-400 cursor-grab active:cursor-grabbing shrink-0"
-                          title="拖动调整路线顺序"
-                        >
-                          <GripVertical className="w-3.5 h-3.5" />
-                        </span>
+                        {canReorder && (
+                          <span
+                            className="text-zinc-600 group-hover:text-zinc-400 cursor-grab active:cursor-grabbing shrink-0"
+                            title="拖动调整路线顺序"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
                         {edge.loading ? (
                           <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin shrink-0" />
                         ) : (
@@ -886,49 +913,55 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <div
-                          className={`flex flex-col ${
-                            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                          } transition`}
-                        >
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onMoveRoute(idx, idx - 1);
-                            }}
-                            className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 disabled:opacity-25 disabled:pointer-events-none"
-                            title="上移一段"
-                          >
-                            <ChevronUp className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === routes.length - 1}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onMoveRoute(idx, idx + 1);
-                            }}
-                            className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 disabled:opacity-25 disabled:pointer-events-none"
-                            title="下移一段"
-                          >
-                            <ChevronDown className="w-3 h-3" />
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteRoute(edge.id);
-                          }}
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-500/20 text-zinc-500 hover:text-red-300 transition shrink-0"
-                          title="删除此路段"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
+                      {isLink ? (
+                        <span className="text-xs text-amber-200 shrink-0">共享</span>
+                      ) : (
+                        !viewer && (
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <div
+                              className={`flex flex-col ${
+                                selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              } transition`}
+                            >
+                              <button
+                                type="button"
+                                disabled={!canMoveUp}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onMoveRoute(idx, idx - 1);
+                                }}
+                                className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 disabled:opacity-25 disabled:pointer-events-none"
+                                title="上移一段"
+                              >
+                                <ChevronUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canMoveDown}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onMoveRoute(idx, idx + 1);
+                                }}
+                                className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 disabled:opacity-25 disabled:pointer-events-none"
+                                title="下移一段"
+                              >
+                                <ChevronDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteRoute(edge.id);
+                              }}
+                              className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-500/20 text-zinc-500 hover:text-red-300 transition shrink-0"
+                              title="删除此路段"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )
+                      )}
                     </div>
                   </React.Fragment>
                 );

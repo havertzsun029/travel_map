@@ -139,50 +139,6 @@ export async function searchPlaces(
     })()
   );
 
-  // Nominatim (strong CJK/HK/JP exact matching)
-  tasks.push(
-    (async () => {
-      try {
-        const viewbox = bias
-          ? `&viewbox=${(bias[0] - 0.6).toFixed(3)},${(bias[1] + 0.6).toFixed(3)},${(
-              bias[0] + 0.6
-            ).toFixed(3)},${(bias[1] - 0.6).toFixed(3)}`
-          : '';
-        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&addressdetails=1&accept-language=zh-CN,zh-HK,ja,en${viewbox}&q=${encodeURIComponent(
-          q
-        )}`;
-        const res = await fetch(url, {
-          signal,
-          headers: { Accept: 'application/json' },
-        });
-        if (!res.ok) return [];
-        const data = await res.json();
-        return (data || []).map((item: any) => {
-          const shortName = cleanPlaceName(
-            item.name ||
-              item.address?.station ||
-              item.address?.suburb ||
-              item.address?.city ||
-              item.address?.town ||
-              item.display_name?.split(',')[0] ||
-              q
-          );
-          return {
-            id: `nom-${item.place_id}`,
-            name: shortName,
-            displayName: item.display_name || shortName,
-            category: translateOsmCategory(item.class, item.type),
-            lng: parseFloat(item.lon),
-            lat: parseFloat(item.lat),
-            source: 'nominatim' as const,
-          };
-        });
-      } catch {
-        return [];
-      }
-    })()
-  );
-
   const settled = await Promise.all(tasks);
   const merged = settled.flat();
 

@@ -358,9 +358,11 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
     };
   }, [onUpdateNodeLabelOffset, onUpdateNodePos, onMoveViaPoint]);
 
@@ -500,7 +502,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   };
 
   return (
-    <div className="relative flex-1 h-full overflow-hidden bg-[#070707]">
+    <div className="map-editor relative flex-1 h-full overflow-hidden bg-[#070707]">
       {/* MapLibre GL Canvas */}
       <div
         ref={containerRef}
@@ -510,30 +512,32 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       />
 
       {/* Floating Top-Center Live POI Search Bar */}
-      <FloatingSearchBar
-        biasCenter={currentCenter}
-        mapboxToken={styleConfig.mapboxToken}
-        showReferenceLabels={styleConfig.showReferenceLabels}
-        onToggleReferenceLabels={onToggleReferenceLabels}
-        onPreviewResult={(r) => {
-          setPreviewSearchResult(r);
-          if (r && mapRef.current) {
-            const bounds = mapRef.current.getBounds();
-            if (!bounds.contains([r.lng, r.lat])) {
-              mapRef.current.panTo([r.lng, r.lat], { duration: 400 });
+      <div className="search-tools">
+        <FloatingSearchBar
+          biasCenter={currentCenter}
+          mapboxToken={styleConfig.mapboxToken}
+          showReferenceLabels={styleConfig.showReferenceLabels}
+          onToggleReferenceLabels={onToggleReferenceLabels}
+          onPreviewResult={(r) => {
+            setPreviewSearchResult(r);
+            if (r && mapRef.current) {
+              const bounds = mapRef.current.getBounds();
+              if (!bounds.contains([r.lng, r.lat])) {
+                mapRef.current.panTo([r.lng, r.lat], { duration: 400 });
+              }
             }
-          }
-        }}
-        onFlyToResult={(r) => {
-          setPreviewSearchResult(r);
-          mapRef.current?.flyTo({
-            center: [r.lng, r.lat],
-            zoom: Math.max(mapRef.current.getZoom(), 13),
-            duration: 650,
-          });
-        }}
-        onAddNodeFromSearch={onAddNodeFromSearch}
-      />
+          }}
+          onFlyToResult={(r) => {
+            setPreviewSearchResult(r);
+            mapRef.current?.flyTo({
+              center: [r.lng, r.lat],
+              zoom: Math.max(mapRef.current.getZoom(), 13),
+              duration: 650,
+            });
+          }}
+          onAddNodeFromSearch={onAddNodeFromSearch}
+        />
+      </div>
 
       {/* Synchronized Interactive Vector Overlay */}
       <svg
@@ -965,7 +969,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       )}
 
       {/* Floating Bottom Interaction Toolbar */}
-      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-20 max-w-[calc(100%-24px)]">
+      <div className="edit-tools absolute bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-20 max-w-[calc(100%-24px)]">
         <div className="flex items-center gap-1 bg-zinc-950/92 backdrop-blur-md border border-zinc-800/90 rounded-full p-1.5 shadow-2xl whitespace-nowrap overflow-x-auto max-w-full">
           <button
             onClick={() => setToolMode('select')}
