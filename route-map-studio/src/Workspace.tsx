@@ -1,44 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Compass, LogOut, Plus, Users, Route } from 'lucide-react';
 import App from './App';
-import { api, EditorSession, setToken, token, type CloudDoc, type Library, type Role } from './cloud';
+import { api, ApiError, EditorSession, setToken, token, type CloudDoc, type Library } from './cloud';
 import { createBlankProject, createHongKongSample } from './presets/samples';
+import CoverShowcase from './components/CoverShowcase';
+import Dashboard from './components/Dashboard';
+import { useUiTheme } from './theme';
 import './workspace.css';
 
-const labels = { owner: '所有者', editor: '可编辑', viewer: '只读' };
 function problem(error: unknown) {
   return error instanceof Error ? error.message : '请求失败，请重试';
-}
-
-function Login({ enter }: { enter: () => void }) {
-  const [signup, setSignup] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  return <main className="workspace login">
-    <form className="login-box" onSubmit={async event => {
-      event.preventDefault();
-      setError('');
-      setBusy(true);
-      try {
-        const form = new FormData(event.currentTarget);
-        const result = await api<{ token: string }>(signup ? '/register' : '/login', Object.fromEntries(form));
-        setToken(result.token);
-        enter();
-      } catch (err) { setError(problem(err)); }
-      finally { setBusy(false); }
-    }}>
-      <div className="wordmark"><Compass size={22}/> RouteMap Studio</div>
-      <h1>{signup ? '创建账号' : '登录路线图工坊'}</h1>
-      <label>用户名<input required name="username" autoComplete="username" minLength={2} maxLength={32}
-        placeholder="2–32 个字，可含中文、数字、_ 或 -"/></label>
-      <label>密码<input type="password" required name="password" minLength={8} maxLength={128}
-        autoComplete={signup ? 'new-password' : 'current-password'} placeholder="至少 8 位"/></label>
-      {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={busy}>{signup ? '注册并进入' : '登录'}</button>
-      <button type="button" className="quiet" onClick={() => { setSignup(!signup); setError(''); }}>
-        {signup ? '已有账号，去登录' : '第一次使用？注册账号'}</button>
-    </form>
-  </main>;
 }
 
 export type WorkspaceProps = {
@@ -49,6 +19,7 @@ export type WorkspaceProps = {
 };
 
 export default function Workspace() {
+  useUiTheme();
   const [loggedIn, setLoggedIn] = useState(Boolean(token()));
   const [library, setLibrary] = useState<Library>({ username: '', projects: [] });
   const [session, setSession] = useState<EditorSession>();
@@ -65,7 +36,9 @@ export default function Workspace() {
     try {
       const result = await api<Library>('/projects');
       if (listVersion.current === version) setLibrary(result);
-    } catch (err) { setError(problem(err)); }
+    } catch (err) {
+      if (listVersion.current === version) setError(problem(err));
+    }
   }, []);
 
   const closeEditor = useCallback(() => {
@@ -74,15 +47,17 @@ export default function Workspace() {
     setSession(undefined);
   }, []);
 
-  function signOut() {
+  const signOut = useCallback(() => {
     ++listVersion.current;
     ++navVersion.current;
     closeEditor();
     setToken();
     setLibrary({ username: '', projects: [] });
     setLoggedIn(false);
+    setOnline(false);
+    setBusy(false);
     setError('');
-  }
+  }, [closeEditor]);
 
   useEffect(() => {
     if (!loggedIn) return;
@@ -95,6 +70,7 @@ export default function Workspace() {
       socket = new WebSocket(url);
       socket.onopen = () => socket.send(token() ?? '');
       socket.onmessage = () => {
+        if (stopped) return;
         setOnline(true);
         void refreshList();
         void active.current?.refresh();
@@ -123,20 +99,21 @@ export default function Workspace() {
       window.clearTimeout(retry);
       socket.close();
     };
-  }, [loggedIn, refreshList]);
+  }, [loggedIn, refreshList, signOut]);
 
   async function open(id?: string) {
     setError('');
     const current = active.current;
     const attempt = ++navVersion.current;
-    if (current && !(await current.flush())) return;
-    if (attempt !== navVersion.current) return;
     setBusy(true);
     try {
+      if (current && !(await current.flush())) return;
+      if (attempt !== navVersion.current) return;
       if (id) {
         const doc = await api<CloudDoc>('/projects/' + id);
         if (!token() || attempt !== navVersion.current) return;
         if (current?.dirty && !(await current.flush())) return;
+        if (!token() || attempt !== navVersion.current) return;
         const editor = new EditorSession(doc);
         editor.onChange = () => redraw(n => n + 1);
         editor.onClosed = () => {
@@ -153,57 +130,55 @@ export default function Workspace() {
         closeEditor();
         await refreshList();
       }
-    } catch (err) { setError(problem(err)); }
-    finally { setBusy(false); }
+    } catch (err) {
+      if (attempt === navVersion.current) setError(problem(err));
+    } finally {
+      if (attempt === navVersion.current) setBusy(false);
+    }
   }
 
   async function create(kind: 'blank' | 'hk') {
+    setError('');
     setBusy(true);
+    const attempt = ++navVersion.current;
     const data = kind === 'hk' ? createHongKongSample() : createBlankProject();
     try {
       const result = await api<{ id: string }>('/projects', data);
-      await open(result.id);
-    } catch (err) { setError(problem(err)); }
-    finally { setBusy(false); }
+      if (attempt === navVersion.current) await open(result.id);
+    } catch (err) {
+      if (attempt !== navVersion.current) return;
+      if (err instanceof ApiError && err.status === 413) {
+        if (err.storage) setLibrary(current => ({ ...current, storage: err.storage }));
+        setError(err.message);
+      } else {
+        setError(problem(err));
+      }
+    } finally {
+      if (attempt === navVersion.current) setBusy(false);
+    }
   }
 
-  if (!loggedIn) return <Login enter={() => setLoggedIn(true)}/>;
+  async function logout() {
+    setBusy(true);
+    try {
+      await api('/logout', {});
+      signOut();
+    } catch (err) {
+      if (token()) setError(problem(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!loggedIn) return <CoverShowcase onAuthenticated={() => setLoggedIn(true)} />;
   if (session) return <>
-    <App key={session.doc.id} workspace={{ session, library, online, open }}/>
-    {error && <button className="cloud-error" onClick={() => setError('')}>{error} ×</button>}
+    <App key={session.doc.id} workspace={{ session, library, online, open }} />
+    {error && <button type="button" role="alert"
+      className="fixed inset-x-[5%] bottom-[5%] z-[100] rounded-md border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 text-[var(--ui-danger)]"
+      onClick={() => setError('')}>{error} ×</button>}
   </>;
-  return <main className="workspace">
-    <div className="shelf">
-      <header>
-        <div className="wordmark"><Compass size={24}/> RouteMap Studio</div>
-        <span>{library.username}</span>
-        <button className="quiet" onClick={async () => {
-          try { await api('/logout', {}); signOut(); } catch (err) { setError(problem(err)); }
-        }}><LogOut size={15}/>退出</button>
-      </header>
-      {error && <p role="alert">{error}</p>}
-      <div className="shelf-title">
-        <h1>我的行程</h1>
-        <button disabled={busy} onClick={() => create('hk')}>香港示例</button>
-        <button disabled={busy} className="primary" onClick={() => create('blank')}><Plus size={16}/>新建行程</button>
-      </div>
-      {[false, true].map(shared => {
-        const list = library.projects.filter(p => p.shared === shared);
-        return <section key={String(shared)}>
-          {shared && <h2>共享路线</h2>}
-          {list.length === 0 && <p className="empty">{shared
-            ? '在个人行程中选择路段创建共享路线，或请旅伴用你的用户名邀请你。'
-            : '新建行程后可以添加站点、打开 JSON 工程，或从示例开始。'}</p>}
-          <div className="trip-grid">{list.map(p => (
-            <button className="trip" key={p.id} disabled={busy} onClick={() => open(p.id)}>
-              {shared ? <Users size={19}/> : <Route size={19}/>}
-              <strong>{p.title || '未命名行程'}</strong>
-              <span>{shared ? p.creator + ' · ' + labels[p.role] : '私人'} · {new Date(p.updated_at).toLocaleDateString()}</span>
-              <ArrowUpRight size={16}/>
-            </button>
-          ))}</div>
-        </section>;
-      })}
-    </div>
-  </main>;
+
+  return <Dashboard library={library} online={online} busy={busy} error={error}
+    onClearError={() => setError('')} onRefresh={refreshList} onOpenProject={open}
+    onCreateBlank={() => create('blank')} onCreateSample={() => create('hk')} onLogout={logout} />;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Database, Link2, Loader2, Users } from 'lucide-react';
-import { api, cacheTiles, tileStatus, type Role, type TileCacheStatus } from './cloud';
+import { api, cacheTiles, fetchFriends, tileStatus, type FriendItem, type Role, type TileCacheStatus } from './cloud';
 import { DAY_OPTIONS } from './presets/mapStyle';
 import type { LngLat } from './types';
 import type { WorkspaceProps } from './Workspace';
@@ -32,6 +32,18 @@ export function CloudBar({
   const { session, library, online, open } = workspace;
   const { doc } = session;
   const [panel, setPanel] = useState<'share' | 'links' | 'members'>();
+  const [friends, setFriends] = useState<FriendItem[]>([]);
+  useEffect(() => {
+    if (panel !== 'members') return;
+    let current = true;
+    void fetchFriends().then(result => { if (current) setFriends(result.friends); })
+      .catch(() => { if (current) setFriends([]); });
+    return () => { current = false; };
+  }, [panel, library, online]);
+  // The document detail omits the creator. The library summary includes it.
+  const creator = library.projects.find(project => project.id === doc.id)?.creator;
+  const availableFriends = friends.filter(friend => friend.username !== creator
+    && friend.username !== library.username && !doc.members.some(member => member.username === friend.username));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [tiles, setTiles] = useState<TileCacheStatus | null>(null);
@@ -185,6 +197,15 @@ export function CloudBar({
         {panel === 'members' && <>
           <h2>管理成员</h2>
           <p>按用户名添加旅伴。对方登录后可在「共享路线」中打开。</p>
+          {availableFriends.length > 0 && <div className="grid gap-1.5">
+            <p>从好友中选择</p>
+            <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto" role="group" aria-label="从好友中选择">
+              {availableFriends.map(friend => <button key={friend.id} type="button" disabled={busy}
+                aria-pressed={account === friend.username}
+                className="bg-[var(--ui-surface-2)] aria-pressed:bg-[var(--ui-accent-soft)]"
+                onClick={() => setAccount(friend.username)}>+ {friend.username}</button>)}
+            </div>
+          </div>}
           <div className="row">
             <input placeholder="已注册的用户名" value={account} onChange={e => setAccount(e.target.value)}/>
             <select value={role} onChange={e => setRole(e.target.value as Role)}>
