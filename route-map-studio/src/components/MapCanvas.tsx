@@ -42,6 +42,7 @@ import {
 import { FloatingSearchBar } from './FloatingSearchBar';
 
 interface MapCanvasProps {
+  zenMode?: boolean;
   title: string;
   nodes: MapNode[];
   routes: RouteEdge[];
@@ -84,14 +85,15 @@ type DragState =
   | null;
 
 const MODE_BUTTONS: Array<{ id: RouteMode; label: string; icon: React.ReactNode }> = [
-  { id: 'transit', label: '公交/地铁', icon: <BusFront className="w-3.5 h-3.5 text-amber-300 shrink-0" /> },
-  { id: 'rail', label: '铁路', icon: <TrainFront className="w-3.5 h-3.5 text-emerald-300 shrink-0" /> },
-  { id: 'walking', label: '步行', icon: <Footprints className="w-3.5 h-3.5 text-sky-300 shrink-0" /> },
-  { id: 'road', label: '公路', icon: <Route className="w-3.5 h-3.5 text-amber-200 shrink-0" /> },
-  { id: 'free-curve', label: '渡轮/弧线', icon: <Sparkles className="w-3.5 h-3.5 text-pink-300 shrink-0" /> },
+  { id: 'transit', label: '公交/地铁', icon: <BusFront className="w-3.5 h-3.5 shrink-0" /> },
+  { id: 'rail', label: '铁路', icon: <TrainFront className="w-3.5 h-3.5 shrink-0" /> },
+  { id: 'walking', label: '步行', icon: <Footprints className="w-3.5 h-3.5 shrink-0" /> },
+  { id: 'road', label: '公路', icon: <Route className="w-3.5 h-3.5 shrink-0" /> },
+  { id: 'free-curve', label: '渡轮/弧线', icon: <Sparkles className="w-3.5 h-3.5 shrink-0" /> },
 ];
 
 export const MapCanvas: React.FC<MapCanvasProps> = ({
+  zenMode = false,
   title,
   nodes,
   routes,
@@ -551,8 +553,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       />
 
       {/* Floating Top-Center Live POI Search Bar */}
-      <div className="search-tools">
+      <div className="search-tools" hidden={zenMode}>
         <FloatingSearchBar
+          hidden={zenMode}
           biasCenter={currentCenter}
           mapboxToken={styleConfig.mapboxToken}
           showReferenceLabels={styleConfig.showReferenceLabels}
@@ -1008,95 +1011,101 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       )}
 
       {/* Floating Bottom Interaction Toolbar */}
-      <div className="edit-tools absolute bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-20 max-w-[calc(100%-24px)]">
-        <div className="flex items-center gap-1 bg-zinc-950/92 backdrop-blur-md border border-zinc-800/90 rounded-full p-1.5 shadow-2xl whitespace-nowrap overflow-x-auto max-w-full">
-          <button
-            onClick={() => setToolMode('select')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition ${
-              toolMode === 'select'
-                ? 'bg-amber-200/95 text-zinc-950 shadow'
-                : 'text-zinc-300 hover:text-white hover:bg-zinc-800/80'
-            }`}
-            title="选择、拖动文字或点位 (快捷键 V)"
-          >
-            <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
-            <span>选择</span>
-          </button>
+      {!zenMode && (
+        <div className="edit-tools absolute bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-20 max-w-[calc(100%-24px)]">
+          <div className="flex items-center gap-0.5 bg-[var(--ui-glass)] backdrop-blur-md border border-[var(--ui-border-strong)] rounded-lg p-1 shadow-[var(--ui-shadow)] whitespace-nowrap overflow-x-auto max-w-full">
+            <button
+              onClick={() => setToolMode('select')}
+              aria-pressed={toolMode === 'select'}
+              className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition ${
+                toolMode === 'select'
+                  ? 'bg-[var(--ui-primary)] text-[var(--ui-primary-fg)]'
+                  : 'text-[var(--ui-text)] hover:text-[var(--ui-text)] hover:bg-[var(--ui-surface-3)]'
+              }`}
+              title="选择、拖动文字或点位 (快捷键 V)"
+            >
+              <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
+              <span>选择</span>
+            </button>
 
-          <button
-            onClick={() => setToolMode('add-node')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition ${
-              toolMode === 'add-node'
-                ? 'bg-amber-200/95 text-zinc-950 shadow'
-                : 'text-zinc-300 hover:text-white hover:bg-zinc-800/80'
-            }`}
-            title="点击地图添加目的地并自动识别地名 (快捷键 P)"
-          >
-            <MapPinPlus className="w-3.5 h-3.5 shrink-0" />
-            <span>打点</span>
-          </button>
+            <button
+              onClick={() => setToolMode('add-node')}
+              aria-pressed={toolMode === 'add-node'}
+              className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition ${
+                toolMode === 'add-node'
+                  ? 'bg-[var(--ui-primary)] text-[var(--ui-primary-fg)]'
+                  : 'text-[var(--ui-text)] hover:text-[var(--ui-text)] hover:bg-[var(--ui-surface-3)]'
+              }`}
+              title="点击地图添加目的地并自动识别地名 (快捷键 P)"
+            >
+              <MapPinPlus className="w-3.5 h-3.5 shrink-0" />
+              <span>打点</span>
+            </button>
 
-          <button
-            onClick={() => setToolMode('connect')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition ${
-              toolMode === 'connect'
-                ? 'bg-amber-200/95 text-zinc-950 shadow'
-                : 'text-zinc-300 hover:text-white hover:bg-zinc-800/80'
-            }`}
-            title="依次点击两个目的地连接路线 (快捷键 C)"
-          >
-            <Spline className="w-3.5 h-3.5 shrink-0" />
-            <span>连线</span>
-          </button>
+            <button
+              onClick={() => setToolMode('connect')}
+              aria-pressed={toolMode === 'connect'}
+              className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition ${
+                toolMode === 'connect'
+                  ? 'bg-[var(--ui-primary)] text-[var(--ui-primary-fg)]'
+                  : 'text-[var(--ui-text)] hover:text-[var(--ui-text)] hover:bg-[var(--ui-surface-3)]'
+              }`}
+              title="依次点击两个目的地连接路线 (快捷键 C)"
+            >
+              <Spline className="w-3.5 h-3.5 shrink-0" />
+              <span>连线</span>
+            </button>
 
-          <div className="w-px h-4 bg-zinc-800 mx-1 shrink-0" />
+            <div className="w-px h-4 bg-[var(--ui-surface-3)] mx-1 shrink-0" />
 
-          {/* 5-mode transit selector */}
-          <div className="flex items-center gap-0.5 bg-zinc-900/90 rounded-full p-0.5 border border-zinc-800/80 shrink-0">
-            {MODE_BUTTONS.map((mb) => {
-              const active = defaultRouteMode === mb.id;
-              return (
-                <button
-                  key={mb.id}
-                  onClick={() => setDefaultRouteMode(mb.id)}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap shrink-0 transition ${
-                    active
-                      ? 'bg-zinc-800 text-white font-medium shadow'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                  title={ROUTE_MODE_META[mb.id].description}
-                >
-                  {mb.icon}
-                  <span>{mb.label}</span>
-                </button>
-              );
-            })}
+            {/* 5-mode transit selector */}
+            <div className="flex items-center gap-0.5 shrink-0">
+              {MODE_BUTTONS.map((mb) => {
+                const active = defaultRouteMode === mb.id;
+                return (
+                  <button
+                    key={mb.id}
+                    onClick={() => setDefaultRouteMode(mb.id)}
+                    aria-pressed={active}
+                    className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] whitespace-nowrap shrink-0 transition ${
+                      active
+                        ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-primary)] font-medium'
+                        : 'text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
+                    }`}
+                    title={ROUTE_MODE_META[mb.id].description}
+                  >
+                    {mb.icon}
+                    <span>{mb.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="w-px h-4 bg-[var(--ui-surface-3)] mx-0.5 shrink-0" />
+
+            <button
+              onClick={fitAllNodes}
+              className="p-1.5 rounded-md text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] hover:bg-[var(--ui-surface-3)] shrink-0 transition"
+              title="自适应居中全部目的地"
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+            </button>
           </div>
 
-          <div className="w-px h-4 bg-zinc-800 mx-0.5 shrink-0" />
-
-          <button
-            onClick={fitAllNodes}
-            className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-zinc-800/80 shrink-0 transition"
-            title="自适应居中全部目的地"
-          >
-            <Crosshair className="w-3.5 h-3.5" />
-          </button>
+          {toolMode !== 'select' && (
+            <div className="rounded-md bg-[var(--ui-glass)] px-2 py-0.5 text-center text-[11px] text-[var(--ui-text)] backdrop-blur-sm">
+              {toolMode === 'add-node' &&
+                '点击地图落点（自动识别周边地名），或使用顶部搜索框精准查找地铁站/景点'}
+              {toolMode === 'connect' &&
+                (connectFromId
+                  ? `请点击目标站点（当前模式：${ROUTE_MODE_META[defaultRouteMode].label} · Esc 取消）`
+                  : `依次点击起点与终点连线（当前：${ROUTE_MODE_META[defaultRouteMode].label}）`)}
+            </div>
+          )}
         </div>
+      )}
 
-        <div className="px-3 py-0.5 rounded-full bg-zinc-950/75 border border-zinc-800/60 text-[11px] text-zinc-400 backdrop-blur-sm">
-          {toolMode === 'add-node' &&
-            '点击地图落点（自动识别周边地名），或使用顶部搜索框精准查找地铁站/景点'}
-          {toolMode === 'connect' &&
-            (connectFromId
-              ? `请点击目标站点（当前模式：${ROUTE_MODE_META[defaultRouteMode].label} · Esc 取消）`
-              : `依次点击起点与终点连线（当前：${ROUTE_MODE_META[defaultRouteMode].label}）`)}
-          {toolMode === 'select' &&
-            '拖动地名调方位 · 双击路线插控制点 · ⌘K 精准搜索站名或粘贴经纬度'}
-        </div>
-      </div>
-
-      <div className="absolute bottom-2 right-3 text-[10px] text-zinc-600 pointer-events-none">
+      <div className="absolute bottom-0 right-0 rounded-tl-md bg-[var(--ui-glass)] px-1.5 py-0.5 text-[10px] text-[var(--ui-text-muted)] pointer-events-none">
         {styleConfig.basemapProvider === 'mapbox' && styleConfig.mapboxToken
           ? '© Mapbox © OpenStreetMap'
           : '© OpenFreeMap · Transitous · BRouter · OSRM'}

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Link2, Users } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Database, Link2, Loader2, Users } from 'lucide-react';
 import { api, cacheTiles, tileStatus, type Role, type TileCacheStatus } from './cloud';
 import { DAY_OPTIONS } from './presets/mapStyle';
 import type { LngLat } from './types';
@@ -21,11 +21,13 @@ export function CloudBar({
   selected,
   viewport,
   hasContent,
+  children,
 }: {
   workspace: WorkspaceProps;
   selected: string | null;
   viewport: { center: LngLat; zoom: number };
   hasContent: boolean;
+  children: (status: ReactNode, actions: ReactNode) => ReactNode;
 }) {
   const { session, library, online, open } = workspace;
   const { doc } = session;
@@ -67,7 +69,7 @@ export function CloudBar({
     if (doc.role === 'viewer' || cachingTiles) return;
     setCachingTiles(true);
     try {
-      if (session.dirty) await session.flush();
+      if (session.dirty && !(await session.flush())) return;
       const next = await cacheTiles(doc.id, viewport);
       setTiles(next);
     } catch {
@@ -103,49 +105,68 @@ export function CloudBar({
     } catch (err) { setError(problem(err)); }
     finally { setBusy(false); }
   }
-  return <div className="cloud">
-    <nav>
-      <button onClick={() => open()}><ArrowLeft size={15}/>我的行程</button>
-      <span>{doc.shared ? '共享路线 · ' + labels[doc.role] : '私人行程'}</span>
-      <span className="save-state" role="status">{online ? session.status : '同步重连中 · ' + session.status}</span>
-      {session.message && <span role="alert">{session.message}</span>}
-      {conflict && <button onClick={() => session.refresh(true)}>丢弃本地修改并加载最新版本</button>}
-      {doc.role !== 'viewer' && !conflict && <button onClick={() => session.flush()}>立即保存</button>}
-      {!hasContent ? (
-        <span className="tile-hint">添加路线后自动存底图</span>
-      ) : tiles?.syncing ? (
-        <span className="tile-status">缓存底图 {tiles.done ?? tiles.cached}/{tiles.total}...</span>
-      ) : tiles && tiles.cached > 0 ? (
-        doc.role !== 'viewer' ? (
-          <button type="button" disabled={cachingTiles} onClick={handleCacheTiles}
-            title="点击将当前视野与缩放级别加入项目底图缓存">
-            底图已存 {tiles.cached} 块 ({formatBytes(tiles.bytes)})
-          </button>
-        ) : (
-          <span className="tile-status">底图已存 {tiles.cached} 块 ({formatBytes(tiles.bytes)})</span>
-        )
-      ) : (
-        doc.role !== 'viewer' && (
-          <button type="button" disabled={cachingTiles} onClick={handleCacheTiles}>缓存项目底图</button>
-        )
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (panel) dialogRef.current?.showModal();
+  }, [panel]);
+
+  const saveFailed = session.status === '保存失败';
+  const status = (
+    <div className="flex shrink-0 items-center gap-1 text-xs text-[var(--ui-text-muted)]">
+      {(doc.shared || doc.role === 'viewer') && (
+        <span className="sr-only rounded-md bg-[var(--ui-surface-2)] px-1.5 py-0.5 sm:not-sr-only">
+          {doc.role === 'viewer' ? '只读' : '共享'}
+        </span>
       )}
-      <span className="account">{library.username}</span>
-      {!doc.shared && <>
-        <button onClick={() => { setError(''); setLink(linked[0]?.id ?? ''); setPanel('links'); }}>
-          <Link2 size={14}/>引用路线 ({doc.links.length})</button>
-        <button className="primary" onClick={() => {
-          setError('');
-          setChosen(selected && graph.routes.some(r => r.id === selected) ? [selected] : []);
-          setPanel('share');
-        }}><Users size={14}/>共享路段</button>
-      </>}
-      {doc.shared && doc.role === 'owner' && <button className="primary"
-        onClick={() => { setError(''); setPanel('members'); }}><Users size={14}/>管理成员</button>}
-    </nav>
-    {panel && <dialog open className="cloud-dialog" aria-label="路线协作" onKeyDown={e => {
-      if (e.key === 'Escape') setPanel(undefined);
-      e.stopPropagation();
-    }}>
+      <span className="flex items-center gap-1 whitespace-nowrap" role="status"
+        title={[online ? '' : '同步重连中', session.status, session.message].filter(Boolean).join(' · ')}>
+        <span className="h-1.5 w-1.5 rounded-full" style={{ background: conflict || saveFailed
+          ? 'var(--ui-danger)' : online && session.status === '已保存' ? 'var(--ui-success)' : 'var(--ui-warning)' }} />
+        <span className="sr-only sm:not-sr-only">{online ? session.status : '同步重连中 · ' + session.status}</span>
+      </span>
+      {conflict && (
+        <button className="studio-button" title="丢弃本地修改并加载最新版本" onClick={() => session.refresh(true)}>重载</button>
+      )}
+      {doc.role !== 'viewer' && !conflict && (saveFailed || (session.dirty && session.status !== '保存中')) && (
+        <button className="studio-button" onClick={() => session.flush()}>{saveFailed ? '重试' : '保存'}</button>
+      )}
+    </div>
+  );
+
+  const syncing = cachingTiles || Boolean(tiles?.syncing);
+  const tileLabel = syncing
+    ? '同步底图' + (tiles?.syncing ? ` ${tiles.done ?? tiles.cached}/${tiles.total}` : '')
+    : `底图 ${tiles?.cached ?? 0} 块 · ${formatBytes(tiles?.bytes ?? 0)}`;
+  const actions = <>
+    <button type="button" className="studio-button tabular-nums" disabled={syncing || doc.role === 'viewer'}
+      title={doc.role === 'viewer' ? tileLabel : `${tileLabel} · 缓存当前视野`}
+      aria-label={tileLabel} onClick={handleCacheTiles}>
+      {syncing ? <Loader2 size={13} className="animate-spin" /> : <Database size={13} />}
+      <span className="hidden lg:inline">{tileLabel}</span>
+    </button>
+    {!doc.shared && doc.role !== 'viewer' && <>
+      <button className="studio-button" title={`引用路线 (${doc.links.length})`} aria-label="引用路线"
+        onClick={() => { setError(''); setLink(linked[0]?.id ?? ''); setPanel('links'); }}>
+        <Link2 size={14} className="sm:hidden" /><span className="hidden sm:inline">引用</span>
+      </button>
+      <button className="studio-button" title="共享路段" aria-label="共享路段" onClick={() => {
+        setError('');
+        setChosen(selected && graph.routes.some(r => r.id === selected) ? [selected] : []);
+        setPanel('share');
+      }}><Users size={14} className="sm:hidden" /><span className="hidden sm:inline">共享</span></button>
+    </>}
+    {doc.shared && doc.role === 'owner' && (
+      <button className="studio-button" title="管理成员" aria-label="管理成员"
+        onClick={() => { setError(''); setPanel('members'); }}>
+        <Users size={14} className="sm:hidden" /><span className="hidden sm:inline">成员</span>
+      </button>
+    )}
+  </>;
+
+  return <>
+    {children(status, actions)}
+    {panel && <dialog ref={dialogRef} className="cloud-dialog studio-dialog" aria-label="路线协作"
+      onCancel={() => setPanel(undefined)}>
       <div className="panel">
         <button aria-label="关闭" className="close" onClick={() => setPanel(undefined)}>×</button>
         {panel === 'share' && <>
@@ -158,7 +179,7 @@ export function CloudBar({
               ? [...chosen, r.id] : chosen.filter(id => id !== r.id))}/>
             {names.get(r.fromId)} → {names.get(r.toId)}
           </label>)}
-          <button className="primary" disabled={busy || !chosen.length || !name.trim()}
+          <button className="studio-button-primary" disabled={busy || !chosen.length || !name.trim()}
             onClick={() => submit('/share', { name, ids: chosen })}>创建并打开 · {chosen.length} 段</button>
         </>}
         {panel === 'members' && <>
@@ -169,7 +190,7 @@ export function CloudBar({
             <select value={role} onChange={e => setRole(e.target.value as Role)}>
               <option value="editor">可编辑</option><option value="viewer">只读</option>
             </select>
-            <button className="primary" disabled={busy || !account.trim()}
+            <button className="studio-button-primary" disabled={busy || !account.trim()}
               onClick={() => submit('/members', { username: account, role })}>添加</button>
           </div>
           {doc.members.map(m => <div key={m.username} className="row">
@@ -191,7 +212,7 @@ export function CloudBar({
               <option value="">原天数</option>
               {DAY_OPTIONS.map((d) => <option key={d} value={d}>Day {d}</option>)}
             </select>
-            <button className="primary" disabled={busy || !link} onClick={() => submit('/links', {
+            <button className="studio-button-primary" disabled={busy || !link} onClick={() => submit('/links', {
               id: link, day: day ? Number(day) : null,
             })}>应用</button>
           </div> : <p>还没有可引用的共享路线。</p>}
@@ -204,5 +225,5 @@ export function CloudBar({
         {error && <p role="alert">{error}</p>}
       </div>
     </dialog>}
-  </div>;
+  </>;
 }
