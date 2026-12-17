@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { openDatabase, resolveTileCacheDir } from './database.mjs';
+import { ensureCoverAsset, getActiveCoverAsset } from './cover.mjs';
 import { applyEdits, extractSegment, project, requireThat, validateGraph } from './graph.mjs';
 import { createTileManager, fontKey, isGzip, pbfKey } from './tiles.mjs';
 
@@ -154,6 +155,34 @@ app.post(['/api/register','/api/login'], async (req, res) => {
   });
   res.json({ token, username: input.username, role });
 });
+
+const coverTileBase = '/api/cover/tiles';
+app.get('/api/cover', async (_req, res) => {
+  const cover = await getActiveCoverAsset(db);
+  requireThat(cover, 404, '暂无可用封面');
+  const tile_status = await tileManager.getCoverTileStatus(cover.slug);
+  res.json({ ...cover, tile_base: coverTileBase, tile_status });
+});
+
+app.get(coverTileBase + '/planet', async (req, res) => {
+  const publicBaseUrl = `${req.protocol}://${req.get('host')}${coverTileBase}`;
+  const planet = await tileManager.getPlanetJson(publicBaseUrl, { persist: true });
+  res.set('Cache-Control', 'public, max-age=3600').json(planet);
+});
+
+app.get(coverTileBase + '/pbf/:z/:x/:y.pbf', async (req, res) => {
+  const { z, x, y } = req.params;
+  const key = pbfKey(z, x, y);
+  const cover = await one(db, 'SELECT slug FROM cover_assets WHERE active ORDER BY updated_at DESC LIMIT 1');
+  requireThat(cover && await tileManager.isCoverTileAllowed(cover.slug, z, x, y), 403, '超出封面底图范围');
+  sendTile(res, await tileManager.getCoverTile(cover.slug, key), 'public, max-age=86400');
+});
+
+app.get(coverTileBase + '/fonts/:fontstack/:range.pbf', async (req, res) => {
+  const key = fontKey(req.params.fontstack, req.params.range);
+  sendTile(res, await tileManager.getTile(key), 'public, max-age=86400');
+});
+
 app.use('/api', async (req, res, next) => {
   req.token = req.get('Authorization')?.replace(/^Bearer /, '');
   req.user = await authenticate(req.token);
@@ -573,28 +602,24 @@ app.get('/api/tiles/planet', async (req, res) => {
   res.json(planet);
 });
 
-app.get('/api/tiles/pbf/:z/:x/:y.pbf', async (req, res) => {
-  const key = pbfKey(req.params.z, req.params.x, req.params.y);
-  const result = await tileManager.getTile(key);
-  res.set('Cache-Control', 'private, max-age=86400');
+function sendTile(res, result, cacheControl) {
+  res.set('Cache-Control', cacheControl);
   if (result.status === 204 || !result.buf) {
     return res.status(204).end();
   }
   res.set('Content-Type', 'application/x-protobuf');
   if (isGzip(result.buf)) res.set('Content-Encoding', 'gzip');
   res.status(200).send(result.buf);
+}
+
+app.get('/api/tiles/pbf/:z/:x/:y.pbf', async (req, res) => {
+  const key = pbfKey(req.params.z, req.params.x, req.params.y);
+  sendTile(res, await tileManager.getTile(key), 'private, max-age=86400');
 });
 
 app.get('/api/tiles/fonts/:fontstack/:range.pbf', async (req, res) => {
   const key = fontKey(req.params.fontstack, req.params.range);
-  const result = await tileManager.getTile(key);
-  res.set('Cache-Control', 'private, max-age=604800');
-  if (result.status === 204 || !result.buf) {
-    return res.status(204).end();
-  }
-  res.set('Content-Type', 'application/x-protobuf');
-  if (isGzip(result.buf)) res.set('Content-Encoding', 'gzip');
-  res.status(200).send(result.buf);
+  sendTile(res, await tileManager.getTile(key), 'private, max-age=604800');
 });
 
 app.use((err, req, res, next) => {
@@ -616,13 +641,22 @@ server.on('close', () => {
   tileManager?.close();
 });
 
+let shuttingDown = false;
 server.listen(port, '127.0.0.1', async () => {
   try {
     const opened = await openDatabase();
     await ensureAdminBootstrap(opened);
     const cacheDir = opened.tileCacheDir || resolveTileCacheDir();
     tileManager = createTileManager({ db: opened, cacheDir, withStorageLock });
+    const cover = await ensureCoverAsset(opened);
     db = opened;
+    // Existing node:test fixtures exercise RAM-only browsing and must start with an empty tile cache.
+    const skipCoverWarm = process.env.ROUTEMAP_SKIP_COVER_WARM ?? (process.env.NODE_TEST_CONTEXT ? '1' : '0');
+    if (cover && skipCoverWarm !== '1') {
+      void tileManager.syncCoverTiles(cover).catch(error => {
+        if (!shuttingDown) console.warn('Cover tile warm-up failed:', error.message);
+      });
+    }
     const address = server.address();
     process.send?.(address.port);
     console.log('RouteMap Studio ready on 127.0.0.1:' + address.port);
@@ -632,6 +666,7 @@ server.listen(port, '127.0.0.1', async () => {
   }
 });
 async function shutdown() {
+  shuttingDown = true;
   tileManager?.close();
   server.close();
   for (const socket of sockets.clients) socket.terminate();

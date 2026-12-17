@@ -2,8 +2,10 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { dirname, resolve, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const MAX_PROJECT_TILES = 180;
+const MAX_COVER_TILES = 120;
 const PLANET_TTL_MS = 6 * 60 * 60 * 1000;
 const PLANET_STALE_MS = 5 * 60 * 1000;
 const DEFAULT_RAM_MAX_BYTES = 64 * 1024 * 1024;
@@ -204,6 +206,64 @@ export function computeProjectTileKeys(data, extraViewport) {
   return Array.from(keys);
 }
 
+function coverBounds(cover) {
+  const points = [
+    cover.camera?.center,
+    ...(cover.data?.nodes ?? []).map(node =>
+      Number.isFinite(node.lng) && Number.isFinite(node.lat) ? [node.lng, node.lat] : node.coordinates),
+    ...(cover.data?.routes ?? []).flatMap(route => route.coordinates ?? []),
+  ];
+  let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+  for (const point of points) {
+    if (!Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue;
+    const [lng, lat] = point;
+    west = Math.min(west, lng);
+    east = Math.max(east, lng);
+    south = Math.min(south, lat);
+    north = Math.max(north, lat);
+  }
+  if (!Number.isFinite(west)) return;
+  return [west, south, east, north];
+}
+
+function coverAllowedBounds(cover) {
+  const bounds = coverBounds(cover);
+  if (!bounds) return;
+  const [west, south, east, north] = bounds;
+  // The distant edge of the pitched, rotated camera extends well past the routes.
+  return [west - 0.32, south - 0.08, east + 0.14, north + 0.24];
+}
+
+function coverTileRange(bounds, z) {
+  const [west, south, east, north] = bounds;
+  const [left, top] = lngLatToTile(west, north, z);
+  const [right, bottom] = lngLatToTile(east, south, z);
+  return { left, top, right, bottom };
+}
+
+function withinCoverBounds(bounds, z, x, y) {
+  if (!bounds) return false;
+  const { left, top, right, bottom } = coverTileRange(bounds, z);
+  return x >= left && x <= right && y >= top && y <= bottom;
+}
+
+export function computeCoverTileKeys(cover) {
+  const bounds = coverBounds(cover);
+  if (!bounds) return [];
+  const [west, south, east, north] = bounds;
+  const warmBounds = [west - 0.018, south - 0.012, east + 0.018, north + 0.018];
+  const keys = [];
+  for (let z = 10; z <= 14; z++) {
+    const { left, top, right, bottom } = coverTileRange(warmBounds, z);
+    const count = (right - left + 1) * (bottom - top + 1);
+    if (keys.length + count > MAX_COVER_TILES) break;
+    for (let x = left; x <= right; x++) {
+      for (let y = top; y <= bottom; y++) keys.push(pbfKey(z, x, y));
+    }
+  }
+  return keys;
+}
+
 export function createTileManager({
   db,
   cacheDir,
@@ -221,6 +281,7 @@ export function createTileManager({
   const syncGen = new Map();
   const syncState = new Map();
   let closed = false;
+  const shutdown = new AbortController();
 
   function resolveDiskPath(tileKey) {
     if (
@@ -280,20 +341,18 @@ export function createTileManager({
   async function fetchWithRetry(url, { timeoutMs = 8000, retries = 2, backoffMs = 250 } = {}) {
     let lastError;
     for (let attempt = 0; attempt <= retries; attempt++) {
-      if (closed) throw Object.assign(new Error('服务已关闭'), { status: 503 });
+      shutdown.signal.throwIfAborted();
+      if (attempt) await delay(backoffMs * attempt, undefined, { signal: shutdown.signal, ref: false });
       try {
-        const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+        const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(timeoutMs)]);
+        const res = await fetch(url, { signal });
         if (res.status >= 500 && attempt < retries) {
-          await new Promise(r => setTimeout(r, backoffMs * (attempt + 1)));
+          await res.body?.cancel();
           continue;
         }
         return res;
       } catch (err) {
         lastError = err;
-        if (attempt < retries && !closed) {
-          await new Promise(r => setTimeout(r, backoffMs * (attempt + 1)));
-          continue;
-        }
       }
     }
     throw lastError ?? new Error('上游请求失败');
@@ -351,8 +410,15 @@ export function createTileManager({
     }
   }
 
-  async function getPlanetJson(publicBaseUrl) {
+  async function persistPlanet(planet) {
+    if (await diskTileSize('_meta/planet.json') === undefined) {
+      await writeAtomic(resolveDiskPath('_meta/planet.json'), JSON.stringify(planet));
+    }
+  }
+
+  async function getPlanetJson(publicBaseUrl, { persist = false } = {}) {
     const planet = await fetchPlanetJson(false);
+    if (persist) await persistPlanet(planet);
     const base = publicBaseUrl.replace(/\/+$/, '');
     return {
       ...planet,
@@ -443,7 +509,8 @@ export function createTileManager({
     if (!candidateKeys || candidateKeys.length === 0) return 0;
     const unique = Array.from(new Set(candidateKeys));
     const res = await db.query(
-      'SELECT DISTINCT tile_key FROM project_tiles WHERE tile_key = ANY($1::text[])',
+      `SELECT tile_key FROM project_tiles WHERE tile_key = ANY($1::text[])
+       UNION SELECT tile_key FROM cover_tiles WHERE tile_key = ANY($1::text[])`,
       [unique]
     );
     const referenced = new Set(res.rows.map(r => r.tile_key));
@@ -492,6 +559,65 @@ export function createTileManager({
       }));
     }
     return sizes;
+  }
+
+  async function getCoverTileStatus(slug) {
+    const { rows: [cover] } = await db.query('SELECT camera, data FROM cover_assets WHERE slug = $1', [slug]);
+    const { rows } = await db.query('SELECT tile_key FROM cover_tiles WHERE slug = $1', [slug]);
+    const registered = rows.map(row => row.tile_key);
+    const total = new Set([...registered, ...(cover ? computeCoverTileKeys(cover) : [])]).size;
+    const cached = (await getTileSizes(registered)).size;
+    return { cached, total, ready: total > 0 && cached === total };
+  }
+
+  async function isCoverTileAllowed(slug, z, x, y) {
+    pbfKey(z, x, y);
+    if (z < 8 || z > 15) return false;
+    const { rows: [cover] } = await db.query('SELECT camera, data FROM cover_assets WHERE slug = $1 AND active', [slug]);
+    return Boolean(cover && withinCoverBounds(coverAllowedBounds(cover), +z, +x, +y));
+  }
+
+  // Call only after checking public access, or with keys generated by computeCoverTileKeys.
+  async function getCoverTile(slug, key) {
+    const result = await getTile(key);
+    if (!result.buf) return result;
+    await withStorageLock(async () => {
+      shutdown.signal.throwIfAborted();
+      const missing = await diskTileSize(key) === undefined;
+      if (missing) await writeAtomic(resolveDiskPath(key), result.buf);
+      try {
+        await db.query('INSERT INTO cover_tiles (slug, tile_key) VALUES ($1, $2) ON CONFLICT DO NOTHING', [slug, key]);
+      } catch (err) {
+        if (missing) await gcOrphanTiles([key]);
+        throw err;
+      }
+    });
+    return result;
+  }
+
+  async function syncCoverTiles(cover) {
+    const desired = computeCoverTileKeys(cover);
+    const bounds = coverAllowedBounds(cover);
+    await withStorageLock(async () => {
+      shutdown.signal.throwIfAborted();
+      const { rows } = await db.query('SELECT tile_key FROM cover_tiles WHERE slug = $1', [cover.slug]);
+      const stale = rows.map(row => row.tile_key).filter(key => {
+        const match = /^pbf\/(\d+)\/(\d+)\/(\d+)\.pbf$/.exec(key);
+        if (!match) return true;
+        const [z, x, y] = match.slice(1).map(Number);
+        // Keep any additional in-range tiles previously fetched on demand.
+        return z < 8 || z > 15 || !withinCoverBounds(bounds, z, x, y);
+      });
+      if (stale.length) {
+        await db.query('DELETE FROM cover_tiles WHERE slug = $1 AND tile_key = ANY($2::text[])', [cover.slug, stale]);
+        await gcOrphanTiles(stale);
+      }
+    });
+    await persistPlanet(await fetchPlanetJson(false));
+    for (let i = 0; i < desired.length; i += 4) {
+      shutdown.signal.throwIfAborted();
+      await Promise.all(desired.slice(i, i + 4).map(key => getCoverTile(cover.slug, key)));
+    }
   }
 
   async function getAccountTileUsage(accountId, conn = db) {
@@ -609,6 +735,7 @@ export function createTileManager({
 
   function close() {
     closed = true;
+    shutdown.abort(Object.assign(new Error('服务已关闭'), { status: 503 }));
     for (const timer of debounceTimers.values()) {
       clearTimeout(timer);
     }
@@ -618,6 +745,10 @@ export function createTileManager({
   return {
     getPlanetJson,
     getTile,
+    getCoverTile,
+    getCoverTileStatus,
+    isCoverTileAllowed,
+    syncCoverTiles,
     syncProjectTiles,
     scheduleProjectSync,
     getProjectTileStatus,

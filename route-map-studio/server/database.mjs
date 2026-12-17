@@ -48,6 +48,23 @@ const schema = `
   CREATE INDEX IF NOT EXISTS owner_docs ON documents(owner);
   CREATE INDEX IF NOT EXISTS member_docs ON members(account);
   CREATE INDEX IF NOT EXISTS project_tiles_key ON project_tiles (tile_key);
+  CREATE TABLE IF NOT EXISTS cover_assets (
+    slug text PRIMARY KEY,
+    title text NOT NULL,
+    subtitle text NOT NULL,
+    location text NOT NULL,
+    coords_label text NOT NULL,
+    camera jsonb NOT NULL,
+    data jsonb NOT NULL,
+    active boolean NOT NULL DEFAULT true,
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS cover_tiles (
+    slug text NOT NULL REFERENCES cover_assets(slug) ON DELETE CASCADE,
+    tile_key text NOT NULL,
+    PRIMARY KEY (slug, tile_key)
+  );
+  CREATE INDEX IF NOT EXISTS cover_tiles_key ON cover_tiles (tile_key);
 `;
 
 export function resolveTileCacheDir() {
