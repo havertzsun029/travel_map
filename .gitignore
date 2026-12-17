@@ -14,3 +14,8 @@
 港台/
 苏浙/
 北陆.png
+
+# Local env & PGlite dev data
+.local-pg/
+.env
+.env.local
