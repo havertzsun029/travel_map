@@ -72,6 +72,49 @@ export async function api<T>(path: string, body?: unknown, method = body === und
   return result;
 }
 
+export type CoverMode = 'rail' | 'transit' | 'walk';
+
+export type CoverNode = {
+  id: string;
+  name: string;
+  lng: number;
+  lat: number;
+  major: boolean;
+};
+
+export type CoverRoute = {
+  id: string;
+  from: string;
+  to: string;
+  mode: CoverMode;
+  label?: string;
+  coordinates: Array<[number, number]>;
+};
+
+export type CoverResource = {
+  slug: string;
+  title: string;
+  subtitle: string;
+  location: string;
+  coords_label: string;
+  camera: {
+    center: [number, number];
+    zoom: number;
+    pitch: number;
+    bearing: number;
+  };
+  data: {
+    nodes: CoverNode[];
+    routes: CoverRoute[];
+  };
+  tile_base: string;
+  tile_status?: { cached: number; total: number; ready: boolean };
+};
+
+export function fetchCover(): Promise<CoverResource> {
+  return api<CoverResource>('/cover');
+}
+
 export function fetchMe() {
   return api<MeInfo>('/me');
 }
