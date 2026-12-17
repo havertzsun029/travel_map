@@ -7,6 +7,23 @@ const schema = `
   CREATE TABLE IF NOT EXISTS accounts (
     id uuid PRIMARY KEY, username text UNIQUE NOT NULL, password_hash text NOT NULL
   );
+  ALTER TABLE accounts ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'user';
+  ALTER TABLE accounts ADD COLUMN IF NOT EXISTS storage_quota_bytes bigint NOT NULL DEFAULT 2147483648;
+  ALTER TABLE accounts ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+  CREATE TABLE IF NOT EXISTS app_settings (key text PRIMARY KEY, value text NOT NULL);
+  INSERT INTO app_settings (key, value) VALUES ('default_storage_quota_bytes', '2147483648')
+    ON CONFLICT (key) DO NOTHING;
+  CREATE TABLE IF NOT EXISTS friendships (
+    requester uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    addressee uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    status text NOT NULL CHECK (status IN ('pending', 'accepted')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (requester, addressee),
+    CHECK (requester <> addressee)
+  );
+  CREATE INDEX IF NOT EXISTS friendships_addressee_idx ON friendships (addressee, status);
+  CREATE INDEX IF NOT EXISTS friendships_requester_idx ON friendships (requester, status);
   CREATE TABLE IF NOT EXISTS sessions (
     digest text PRIMARY KEY, account uuid NOT NULL REFERENCES accounts, expires_at timestamptz NOT NULL
   );

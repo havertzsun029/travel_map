@@ -207,6 +207,7 @@ export function computeProjectTileKeys(data, extraViewport) {
 export function createTileManager({
   db,
   cacheDir,
+  withStorageLock = work => work(),
   upstreamOrigin = (process.env.OPENFREEMAP_ORIGIN || 'https://tiles.openfreemap.org').replace(/\/+$/, ''),
 }) {
   const origin = upstreamOrigin.replace(/\/+$/, '');
@@ -466,172 +467,141 @@ export function createTileManager({
     return res.rows.map(r => r.tile_key);
   }
 
-  async function getProjectTileStatus(docId) {
-    const res = await db.query('SELECT tile_key FROM project_tiles WHERE doc_id = $1', [docId]);
-    let cached = 0;
-    let bytes = 0;
-    for (const row of res.rows) {
-      try {
-        const info = await stat(resolveDiskPath(row.tile_key));
-        if (info.isFile()) {
-          cached++;
-          bytes += info.size;
-        }
-      } catch {
-        // missing file ignored
-      }
+  async function diskTileSize(key) {
+    try {
+      const info = await stat(resolveDiskPath(key));
+      return info.isFile() ? info.size : undefined;
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
     }
+  }
+
+  async function getAccountTileKeys(accountId, conn = db) {
+    const { rows } = await conn.query(`SELECT DISTINCT pt.tile_key FROM project_tiles pt
+      JOIN documents d ON d.id = pt.doc_id WHERE d.owner = $1`, [accountId]);
+    return rows.map(row => row.tile_key);
+  }
+
+  async function getTileSizes(keys) {
+    const sizes = new Map();
+    const unique = [...new Set(keys)];
+    for (let i = 0; i < unique.length; i += 32) {
+      await Promise.all(unique.slice(i, i + 32).map(async key => {
+        const size = await diskTileSize(key);
+        if (size !== undefined) sizes.set(key, size);
+      }));
+    }
+    return sizes;
+  }
+
+  async function getAccountTileUsage(accountId, conn = db) {
+    const sizes = await getTileSizes(await getAccountTileKeys(accountId, conn));
+    return { tiles: sizes.size, bytes: [...sizes.values()].reduce((sum, size) => sum + size, 0) };
+  }
+
+  async function getProjectsTileBytes(docIds) {
+    const projects = new Map(docIds.map(id => [id, { tiles: 0, bytes: 0 }]));
+    if (!projects.size) return projects;
+    const { rows } = await db.query('SELECT doc_id, tile_key FROM project_tiles WHERE doc_id = ANY($1::uuid[])', [docIds]);
+    const sizes = await getTileSizes(rows.map(row => row.tile_key));
+    for (const { doc_id, tile_key } of rows) {
+      const size = sizes.get(tile_key);
+      if (size === undefined) continue;
+      const usage = projects.get(doc_id);
+      usage.tiles++;
+      usage.bytes += size;
+    }
+    return projects;
+  }
+
+  async function getProjectTileStatus(docId) {
+    const { tiles: cached, bytes } = (await getProjectsTileBytes([docId])).get(docId);
     const live = syncState.get(docId);
     const syncing = Boolean(live?.syncing);
     const done = syncing ? live.done : cached;
     const total = syncing ? live.total : cached;
-    return { cached, total, syncing, bytes, done };
+    return { cached, total, syncing, bytes, done, ...(live?.quotaExceeded && { quotaExceeded: true }) };
   }
 
-  async function syncProjectTiles(docId, data, extraViewport) {
+  async function syncProjectTiles(docId, data, extraViewport, options) {
     if (closed) return getProjectTileStatus(docId);
+    clearTimeout(debounceTimers.get(docId));
+    debounceTimers.delete(docId);
 
     const gen = (syncGen.get(docId) ?? 0) + 1;
     syncGen.set(docId, gen);
-
+    const current = () => !closed && syncGen.get(docId) === gen;
     const desiredKeys = computeProjectTileKeys(data, extraViewport);
-    if (desiredKeys.length === 0) {
-      const existingRows = await db.query('SELECT tile_key FROM project_tiles WHERE doc_id = $1', [docId]);
-      const removed = existingRows.rows.map(r => r.tile_key);
-      if (removed.length > 0) {
-        await db.query('DELETE FROM project_tiles WHERE doc_id = $1', [docId]);
-        await gcOrphanTiles(removed);
-      }
-      syncState.set(docId, { syncing: false, done: 0, total: 0 });
-      return getProjectTileStatus(docId);
-    }
-
     syncState.set(docId, { syncing: true, done: 0, total: desiredKeys.length });
 
     try {
-      await mkdir(resolvedCacheDir, { recursive: true });
-      await fetchPlanetJson(false).catch(() => {});
-
-      const succeeded = [];
-      const queue = [...desiredKeys];
-      let done = 0;
-      let lastError;
-
-      const worker = async () => {
-        while (queue.length > 0) {
-          if (closed || syncGen.get(docId) !== gen) return;
-          const tileKey = queue.shift();
-          if (!tileKey) break;
-          const diskPath = resolveDiskPath(tileKey);
-
-          try {
-            let exists = false;
-            try {
-              const st = await stat(diskPath);
-              exists = st.isFile();
-            } catch {
-              exists = false;
-            }
-
-            if (exists) {
-              succeeded.push(tileKey);
-            } else {
-              const mem = lruGet(tileKey);
-              if (mem !== undefined) {
-                if (mem.buf) {
-                  await writeAtomic(diskPath, mem.buf);
-                  succeeded.push(tileKey);
-                }
-              } else {
-                const fetched = await fetchTileToRam(tileKey, upstreamUrlForKey(tileKey));
-                if (closed || syncGen.get(docId) !== gen) return;
-                if (fetched.status === 200 && fetched.buf) {
-                  await writeAtomic(diskPath, fetched.buf);
-                  succeeded.push(tileKey);
-                }
-              }
-            }
-          } catch (err) {
-            lastError = err?.message || '瓦片下载失败';
-          } finally {
-            done++;
-            if (!closed && syncGen.get(docId) === gen) {
-              syncState.set(docId, {
-                syncing: true,
-                done,
-                total: desiredKeys.length,
-                lastError,
-              });
-            }
-          }
+      const doc = await withStorageLock(async () => {
+        if (!current()) return;
+        const { rows: [doc] } = await db.query('SELECT owner FROM documents WHERE id=$1', [docId]);
+        if (!doc) return;
+        const desired = new Set(desiredKeys);
+        const obsolete = (await releaseProjectTiles(docId)).filter(key => !desired.has(key));
+        if (obsolete.length) {
+          await db.query('DELETE FROM project_tiles WHERE doc_id=$1 AND tile_key=ANY($2::text[])', [docId, obsolete]);
+          await gcOrphanTiles(obsolete);
         }
-      };
-
-      const concurrency = Math.min(4, desiredKeys.length);
-      await Promise.all(Array.from({ length: concurrency }, () => worker()));
-
-      if (closed || syncGen.get(docId) !== gen) {
+        return doc;
+      });
+      if (!doc) {
+        if (current()) syncState.delete(docId);
         return getProjectTileStatus(docId);
       }
 
-      const docExists = await db.query('SELECT id FROM documents WHERE id = $1', [docId]);
-      if (docExists.rows.length === 0) {
-        syncState.delete(docId);
-        return { cached: 0, total: 0, syncing: false, bytes: 0, done: 0 };
+      let quotaExceeded = false;
+      for (let i = 0; i < desiredKeys.length && current() && !quotaExceeded; i += 4) {
+        // Fetch outside the write lock, then account for each persisted batch under it.
+        const batch = await Promise.all(desiredKeys.slice(i, i + 4).map(async key => {
+          try {
+            return { key, buf: (await getTile(key)).buf };
+          } catch {
+            return { key, buf: null };
+          }
+        }));
+        await withStorageLock(async () => {
+          if (!current()) return;
+          const { rows } = await db.query('SELECT id FROM documents WHERE id=$1', [docId]);
+          if (!rows.length) return;
+          let remaining = options?.getRemainingBytes ? await options.getRemainingBytes() : Infinity;
+          const owned = Number.isFinite(remaining) ? new Set(await getAccountTileKeys(doc.owner)) : new Set();
+          for (const { key, buf } of batch) {
+            if (!current()) return;
+            if (!buf) continue;
+            const existing = await diskTileSize(key);
+            const extra = existing !== undefined && owned.has(key) ? 0 : (existing ?? buf.length);
+            if (extra > 0 && extra > remaining) {
+              quotaExceeded = true;
+              break;
+            }
+            if (existing === undefined) await writeAtomic(resolveDiskPath(key), buf);
+            try {
+              await db.query('INSERT INTO project_tiles (doc_id, tile_key) VALUES ($1,$2) ON CONFLICT DO NOTHING', [docId, key]);
+            } catch (err) {
+              if (existing === undefined) await gcOrphanTiles([key]);
+              throw err;
+            }
+            remaining -= extra;
+          }
+        });
+        if (current()) syncState.set(docId, { syncing: true, done: Math.min(i + 4, desiredKeys.length), total: desiredKeys.length });
       }
-
-      const desiredSet = new Set(desiredKeys);
-      const existingRes = await db.query('SELECT tile_key FROM project_tiles WHERE doc_id = $1', [docId]);
-      const existingKeys = existingRes.rows.map(r => r.tile_key);
-      const obsoleteKeys = existingKeys.filter(k => !desiredSet.has(k));
-
-      await db.transaction(async tx => {
-        for (const tileKey of succeeded) {
-          await tx.query(
-            'INSERT INTO project_tiles (doc_id, tile_key) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-            [docId, tileKey]
-          );
-        }
-        if (obsoleteKeys.length > 0) {
-          await tx.query(
-            'DELETE FROM project_tiles WHERE doc_id = $1 AND tile_key = ANY($2::text[])',
-            [docId, obsoleteKeys]
-          );
-        }
-      });
-
-      if (obsoleteKeys.length > 0) {
-        await gcOrphanTiles(obsoleteKeys);
-      }
-
-      syncState.set(docId, {
-        syncing: false,
-        done: desiredKeys.length,
-        total: desiredKeys.length,
-        lastError,
-      });
+      if (current()) syncState.set(docId, { syncing: false, quotaExceeded });
       return getProjectTileStatus(docId);
     } catch (err) {
-      if (syncGen.get(docId) === gen) {
-        syncState.set(docId, {
-          syncing: false,
-          done: 0,
-          total: desiredKeys.length,
-          lastError: err?.message,
-        });
-      }
+      if (current()) syncState.delete(docId);
       throw err;
     }
   }
 
-  function scheduleProjectSync(docId, data) {
+  function scheduleProjectSync(docId, data, extraViewport, options) {
     if (closed) return;
-    const prev = debounceTimers.get(docId);
-    if (prev) clearTimeout(prev);
+    clearTimeout(debounceTimers.get(docId));
     const timer = setTimeout(() => {
-      debounceTimers.delete(docId);
-      if (closed) return;
-      void syncProjectTiles(docId, data).catch(() => {});
+      void syncProjectTiles(docId, data, extraViewport, options).catch(() => {});
     }, 800);
     timer.unref?.();
     debounceTimers.set(docId, timer);
@@ -651,6 +621,8 @@ export function createTileManager({
     syncProjectTiles,
     scheduleProjectSync,
     getProjectTileStatus,
+    getAccountTileUsage,
+    getProjectsTileBytes,
     releaseProjectTiles,
     gcOrphanTiles,
     close,
