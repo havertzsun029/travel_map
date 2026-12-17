@@ -20,8 +20,19 @@ const digest = token => createHash('sha256').update(token).digest('hex');
 const username = z.string().trim().toLowerCase().regex(/^[\p{L}\p{N}_.-]{2,32}$/u);
 const credentials = z.object({ username, password: z.string().min(8).max(128) });
 const revision = z.int().positive();
+const adminUsernames = (process.env.ADMIN_USERNAMES ?? '').split(',').map(name => name.trim().toLowerCase()).filter(Boolean);
+const defaultQuota = 2147483648;
+const quotaValue = z.int().min(1024).max(1099511627776);
 let db;
 let tileManager;
+let storageWrites = Promise.resolve();
+
+// The cloud server is single-process. Serialize quota checks with document and tile writes.
+function withStorageLock(work) {
+  const result = storageWrites.then(work);
+  storageWrites = result.catch(() => {});
+  return result;
+}
 
 async function one(conn, sql, values) {
   return (await conn.query(sql, values)).rows[0];
@@ -29,8 +40,28 @@ async function one(conn, sql, values) {
 
 async function authenticate(token) {
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return;
-  return one(db, `SELECT id, username, expires_at FROM sessions JOIN accounts ON id=account
+  const row = await one(db, `SELECT id, username, role, storage_quota_bytes, expires_at FROM sessions JOIN accounts ON id=account
     WHERE digest=$1 AND expires_at>now()`, [digest(token)]);
+  if (row) return { ...row, storage_quota_bytes: Number(row.storage_quota_bytes) };
+}
+
+async function ensureAdminBootstrap(conn) {
+  await conn.transaction(async tx => {
+    await tx.query('LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE');
+    if (adminUsernames.length) {
+      await tx.query("UPDATE accounts SET role='admin' WHERE username=ANY($1::text[])", [adminUsernames]);
+      return;
+    }
+    await tx.query(`UPDATE accounts SET role='admin' WHERE id=(
+      SELECT id FROM accounts ORDER BY created_at, username LIMIT 1
+    ) AND NOT EXISTS (SELECT 1 FROM accounts WHERE role='admin')`);
+  });
+}
+
+async function getDefaultQuota(conn = db) {
+  const setting = await one(conn, "SELECT value FROM app_settings WHERE key='default_storage_quota_bytes'");
+  const parsed = quotaValue.safeParse(Number(setting?.value));
+  return parsed.success ? parsed.data : defaultQuota;
 }
 
 // Only invalidations cross the socket. Every document read rechecks current membership.
@@ -100,19 +131,28 @@ app.post(['/api/register','/api/login'], async (req, res) => {
   const hash = await derive(input.password, salt, 64);
   const token = randomBytes(32).toString('hex');
   const id = account?.id ?? randomUUID();
-  await db.transaction(async tx => {
+  const role = await db.transaction(async tx => {
+    let currentRole;
     if (register) {
-      requireThat(!account, 409, '用户名已被使用');
-      await tx.query('INSERT INTO accounts VALUES ($1,$2,$3)',
-        [id, input.username, salt + ':' + hash.toString('hex')]);
+      await tx.query('LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE');
+      requireThat(!await one(tx, 'SELECT id FROM accounts WHERE username=$1', [input.username]), 409, '用户名已被使用');
+      const admin = adminUsernames.length === 0 && await one(tx, "SELECT id FROM accounts WHERE role='admin' LIMIT 1");
+      currentRole = adminUsernames.includes(input.username) || (!adminUsernames.length && !admin) ? 'admin' : 'user';
+      await tx.query('INSERT INTO accounts (id,username,password_hash,role,storage_quota_bytes) VALUES ($1,$2,$3,$4,$5)',
+        [id, input.username, salt + ':' + hash.toString('hex'), currentRole, await getDefaultQuota(tx)]);
     } else {
       requireThat(account && timingSafeEqual(hash, Buffer.from(account.password_hash.split(':')[1], 'hex')),
         401, '用户名或密码错误');
+      if (adminUsernames.includes(input.username)) {
+        await tx.query("UPDATE accounts SET role='admin' WHERE id=$1 AND role<>'admin'", [id]);
+      }
+      currentRole = (await one(tx, 'SELECT role FROM accounts WHERE id=$1', [id])).role;
     }
     await tx.query('DELETE FROM sessions WHERE expires_at<=now()');
     await tx.query("INSERT INTO sessions VALUES ($1,$2,now()+interval '7 days')", [digest(token), id]);
+    return currentRole;
   });
-  res.json({ token, username: input.username });
+  res.json({ token, username: input.username, role });
 });
 app.use('/api', async (req, res, next) => {
   req.token = req.get('Authorization')?.replace(/^Bearer /, '');
@@ -127,7 +167,172 @@ app.post('/api/logout', async (req, res) => {
   res.json({});
 });
 
-const access = `SELECT d.*, CASE WHEN owner=$2 THEN 'owner' ELSE m.role END AS role
+const dataBytes = 'octet_length(d.data::text) + octet_length(d.clocks::text)';
+const projectStorage = `SELECT COALESCE(SUM(${dataBytes}),0)::bigint AS project_bytes,
+  COUNT(*) FILTER (WHERE NOT shared)::int AS project_count,
+  COUNT(*) FILTER (WHERE shared)::int AS shared_count FROM documents d WHERE d.owner=$1`;
+async function getAccountStorage(accountId, conn = db) {
+  const account = await one(conn, 'SELECT storage_quota_bytes FROM accounts WHERE id=$1', [accountId]);
+  const projects = await one(conn, projectStorage, [accountId]);
+  const { bytes: tile_bytes } = await tileManager.getAccountTileUsage(accountId, conn);
+  const project_bytes = Number(projects.project_bytes);
+  return { ...projects, project_bytes, tile_bytes, used_bytes: project_bytes + tile_bytes,
+    quota_bytes: Number(account.storage_quota_bytes) };
+}
+
+const quotaMessage = '个人存储空间已超出上限，请删除部分项目或联系管理员扩容';
+function quotaError(storage, message = quotaMessage) {
+  return Object.assign(new Error(message), { status: 413, code: 'QUOTA_EXCEEDED', storage });
+}
+async function checkQuota(conn, owner, delta) {
+  if (delta <= 0) return;
+  const storage = await getAccountStorage(owner, conn);
+  if (storage.used_bytes + delta > storage.quota_bytes) throw quotaError(storage);
+}
+async function documentBytes(conn, data, clocks = {}) {
+  // Measure PostgreSQL's stored JSONB representation, including UTF-8 and clocks.
+  const row = await one(conn, 'SELECT octet_length($1::jsonb::text) + octet_length($2::jsonb::text) AS bytes',
+    [JSON.stringify(data), JSON.stringify(clocks)]);
+  return row.bytes;
+}
+function tileOptions(owner) {
+  return { async getRemainingBytes() {
+    const storage = await getAccountStorage(owner);
+    return storage.quota_bytes - storage.used_bytes;
+  } };
+}
+
+app.get('/api/me', async (req, res) => {
+  const { id, username, role } = req.user;
+  res.json({ id, username, role, storage: await getAccountStorage(id) });
+});
+
+function requireAdmin(req, res, next) {
+  if (req.user?.role !== 'admin') return res.status(403).json({ error: '需要管理员权限' });
+  next();
+}
+app.use('/api/admin', requireAdmin);
+app.get('/api/admin/users', async (_req, res) => {
+  const { rows } = await db.query('SELECT id,username,role,created_at FROM accounts ORDER BY username');
+  const users = [];
+  let total_used_bytes = 0;
+  for (const row of rows) {
+    const { quota_bytes, ...usage } = await getAccountStorage(row.id);
+    users.push({ ...row, ...usage, storage_quota_bytes: quota_bytes });
+    total_used_bytes += usage.used_bytes;
+  }
+  res.json({ default_quota_bytes: await getDefaultQuota(), total_used_bytes, users });
+});
+app.post('/api/admin/users/:id/quota', async (req, res) => {
+  const id = z.uuid().parse(req.params.id);
+  const { quota_bytes } = z.object({ quota_bytes: quotaValue }).parse(req.body);
+  const row = await withStorageLock(() => one(db,
+    'UPDATE accounts SET storage_quota_bytes=$1 WHERE id=$2 RETURNING id', [quota_bytes, id]));
+  requireThat(row, 404, '未找到该用户');
+  notify([id]);
+  res.json({ id, storage_quota_bytes: quota_bytes });
+});
+app.post('/api/admin/users/:id/role', async (req, res) => {
+  const id = z.uuid().parse(req.params.id);
+  const { role } = z.object({ role: z.enum(['user', 'admin']) }).parse(req.body);
+  const row = await db.transaction(async tx => {
+    await tx.query('LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE');
+    const actor = await one(tx, 'SELECT role FROM accounts WHERE id=$1', [req.user.id]);
+    requireThat(actor?.role === 'admin', 403, '需要管理员权限');
+    const target = await one(tx, 'SELECT role FROM accounts WHERE id=$1', [id]);
+    requireThat(target, 404, '未找到该用户');
+    if (role === 'user' && target.role === 'admin') {
+      const other = await one(tx, "SELECT id FROM accounts WHERE role='admin' AND id<>$1 LIMIT 1", [id]);
+      requireThat(other, 400, '系统至少需要保留一名管理员');
+    }
+    return one(tx, 'UPDATE accounts SET role=$1 WHERE id=$2 RETURNING id,role', [role, id]);
+  });
+  notify([id]);
+  res.json(row);
+});
+app.post('/api/admin/settings', async (req, res) => {
+  const { default_quota_bytes } = z.object({ default_quota_bytes: quotaValue }).parse(req.body);
+  await db.query(`INSERT INTO app_settings (key,value) VALUES ('default_storage_quota_bytes',$1)
+    ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [String(default_quota_bytes)]);
+  res.json({ default_quota_bytes });
+});
+
+app.get('/api/friends', async (req, res) => {
+  const { rows } = await db.query(`SELECT a.id,a.username,f.status,f.created_at,f.updated_at,f.requester,
+    CASE WHEN f.status='accepted' THEN (
+      SELECT COUNT(*)::int FROM documents d WHERE
+        (d.owner=$1 OR EXISTS (SELECT 1 FROM members WHERE doc=d.id AND account=$1)) AND
+        (d.owner=a.id OR EXISTS (SELECT 1 FROM members WHERE doc=d.id AND account=a.id))
+    ) END AS shared_count
+    FROM friendships f JOIN accounts a ON a.id=CASE WHEN f.requester=$1 THEN f.addressee ELSE f.requester END
+    WHERE f.requester=$1 OR f.addressee=$1 ORDER BY a.username`, [req.user.id]);
+  const payload = { friends: [], incoming: [], outgoing: [] };
+  for (const { id, username, status, created_at, updated_at, requester, shared_count } of rows) {
+    if (status === 'accepted') payload.friends.push({ id, username, since: updated_at, shared_count });
+    else payload[requester === req.user.id ? 'outgoing' : 'incoming'].push({ id, username, created_at });
+  }
+  res.json(payload);
+});
+
+const friendshipPair = '((requester=$1 AND addressee=$2) OR (requester=$2 AND addressee=$1))';
+async function lockFriendshipPair(tx, me, target) {
+  // Lock the same pair in the same order for concurrent requests in either direction.
+  await tx.query('SELECT id FROM accounts WHERE id IN ($1,$2) ORDER BY id FOR NO KEY UPDATE', [me, target]);
+}
+app.post('/api/friends/request', async (req, res) => {
+  const input = z.object({ username }).parse(req.body);
+  const me = req.user.id;
+  requireThat(input.username !== req.user.username, 400, '不能添加自己为好友');
+  const target = await one(db, 'SELECT id,username FROM accounts WHERE username=$1', [input.username]);
+  requireThat(target, 404, '未找到该用户');
+  const { status, targets } = await db.transaction(async tx => {
+    await lockFriendshipPair(tx, me, target.id);
+    const existing = await one(tx, `SELECT requester,status FROM friendships WHERE ${friendshipPair}
+      ORDER BY (status='accepted') DESC, (requester=$2) DESC LIMIT 1`, [me, target.id]);
+    requireThat(existing?.status !== 'accepted', 409, '你们已经是好友了');
+    if (existing?.requester === target.id) {
+      await tx.query("UPDATE friendships SET status='accepted',updated_at=now() WHERE requester=$2 AND addressee=$1", [me, target.id]);
+      return { status: 'accepted', targets: [me, target.id] };
+    }
+    if (existing) return { status: 'pending', targets: [] };
+    await tx.query("INSERT INTO friendships (requester,addressee,status) VALUES ($1,$2,'pending')", [me, target.id]);
+    return { status: 'pending', targets: [target.id] };
+  });
+  notify(targets);
+  res.json({ status, username: target.username });
+});
+app.post('/api/friends/respond', async (req, res) => {
+  const input = z.object({ username, action: z.enum(['accept', 'reject']) }).parse(req.body);
+  const me = req.user.id;
+  const target = await one(db, 'SELECT id FROM accounts WHERE username=$1', [input.username]);
+  requireThat(target, 404, '未找到待处理的好友请求');
+  const accepted = input.action === 'accept';
+  await db.transaction(async tx => {
+    await lockFriendshipPair(tx, me, target.id);
+    const mutation = accepted ? "UPDATE friendships SET status='accepted',updated_at=now()" : 'DELETE FROM friendships';
+    const row = await one(tx, `${mutation} WHERE requester=$1 AND addressee=$2 AND status='pending' RETURNING requester`, [target.id, me]);
+    requireThat(row, 404, '未找到待处理的好友请求');
+  });
+  notify(accepted ? [me, target.id] : [target.id]);
+  res.json({ status: accepted ? 'accepted' : 'rejected' });
+});
+async function removeFriend(req, res) {
+  const name = username.parse(req.params.username ?? req.body?.username);
+  const me = req.user.id;
+  const target = await one(db, 'SELECT id FROM accounts WHERE username=$1', [name]);
+  if (target) {
+    await db.transaction(async tx => {
+      await lockFriendshipPair(tx, me, target.id);
+      await tx.query(`DELETE FROM friendships WHERE ${friendshipPair}`, [me, target.id]);
+    });
+    notify([me, target.id]);
+  }
+  res.json({});
+}
+app.post('/api/friends/remove', removeFriend);
+app.delete('/api/friends/:username', removeFriend);
+
+const access = `SELECT d.*, ${dataBytes} AS data_bytes, CASE WHEN owner=$2 THEN 'owner' ELSE m.role END AS role
   FROM documents d LEFT JOIN members m ON m.doc=d.id AND m.account=$2
   WHERE d.id=$1 AND (owner=$2 OR m.role IS NOT NULL)`;
 async function load(tx, id, account, lock = false) {
@@ -139,22 +344,57 @@ async function audience(tx, doc) {
   const result = await tx.query('SELECT account FROM members WHERE doc=$1', [doc.id]);
   return [doc.owner, ...result.rows.map(row => row.account)];
 }
+function sample(items, max) {
+  if (items.length <= max) return items;
+  return Array.from({ length: max }, (_, i) => items[Math.round(i * (items.length - 1) / (max - 1))]);
+}
+function previewCoord([lng, lat]) {
+  return [lng < -180 || lng > 180 ? ((lng + 180) % 360 + 360) % 360 - 180 : lng, lat];
+}
+function summarizeProject({ data, ...row }, tileBytes) {
+  const { nodes, routes } = data;
+  const style = data.styleConfig ?? data.style;
+  const byId = new Map(nodes.map(node => [node.id, [node.lng, node.lat]]));
+  const preview = {
+    nodes: sample(nodes, 24).map(node => {
+      const [lng, lat] = previewCoord([node.lng, node.lat]);
+      return { lng, lat, major: node.tier === 'major' };
+    }),
+    routes: sample(routes, 24).map(route => {
+      const coords = route.rawCoords?.length > 1 ? route.rawCoords :
+        [byId.get(route.fromId), ...(route.viaPoints ?? []), byId.get(route.toId)].filter(Boolean);
+      return sample(coords, 12).map(previewCoord);
+    }),
+  };
+  const maxDay = Math.max(1, ...nodes.map(node => node.day ?? 1), ...routes.map(route => route.day ?? 1));
+  const override = style?.hud?.daysOverride;
+  const days = nodes.length || routes.length ? (Number.isFinite(override) && override >= 1 ? Math.trunc(override) : maxDay) : 0;
+  return { ...row, node_count: nodes.length, days, theme_id: style?.themeId || 'hokuriku-gold',
+    tile_bytes: tileBytes, total_bytes: row.data_bytes + tileBytes, preview };
+}
 app.get('/api/projects', async (req, res) => {
-  const rows = await db.query(`SELECT d.id,shared,data->>'title' AS title,updated_at,
+  const { id, username, role } = req.user;
+  const { rows } = await db.query(`SELECT d.id,shared,data->>'title' AS title,updated_at,d.data,${dataBytes} AS data_bytes,
       CASE WHEN owner=$1 THEN 'owner' ELSE m.role END AS role,
       jsonb_array_length(data->'routes') AS count, a.username AS creator
     FROM documents d JOIN accounts a ON a.id=d.owner
     LEFT JOIN members m ON m.doc=d.id AND m.account=$1
-    WHERE owner=$1 OR m.role IS NOT NULL ORDER BY updated_at DESC`, [req.user.id]);
-  res.json({ username: req.user.username, projects: rows.rows });
+    WHERE owner=$1 OR m.role IS NOT NULL ORDER BY updated_at DESC`, [id]);
+  const [tiles, storage] = await Promise.all([
+    tileManager.getProjectsTileBytes(rows.map(row => row.id)), getAccountStorage(id),
+  ]);
+  res.json({ username, role, storage, projects: rows.map(row => summarizeProject(row, tiles.get(row.id).bytes)) });
 });
 app.post('/api/projects', async (req, res) => {
   const data = validateGraph(project.parse(req.body));
   const id = randomUUID();
-  await db.query('INSERT INTO documents (id,owner,shared,data) VALUES ($1,$2,false,$3)',
-    [id, req.user.id, JSON.stringify(data)]);
+  await withStorageLock(async () => {
+    await checkQuota(db, req.user.id, await documentBytes(db, data));
+    await db.query('INSERT INTO documents (id,owner,shared,data) VALUES ($1,$2,false,$3)',
+      [id, req.user.id, JSON.stringify(data)]);
+  });
   if ((data.nodes?.length ?? 0) > 0 || (data.routes?.length ?? 0) > 0) {
-    tileManager?.scheduleProjectSync(id, data);
+    tileManager.scheduleProjectSync(id, data, undefined, tileOptions(req.user.id));
   }
   notify([req.user.id]);
   res.json({ id });
@@ -166,7 +406,7 @@ app.get('/api/projects/:id', async (req, res) => {
     LEFT JOIN members m ON m.doc=d.id AND m.account=$2 WHERE l.project=$1
     AND (d.owner=$2 OR m.role IS NOT NULL) ORDER BY d.id`, [doc.id, account]);
   const members = doc.shared && doc.role === 'owner'
-    ? (await db.query(`SELECT username,role FROM members JOIN accounts ON account=id
+    ? (await db.query(`SELECT username,members.role FROM members JOIN accounts ON account=id
       WHERE doc=$1 ORDER BY username`, [doc.id])).rows : [];
   res.json({ id: doc.id, shared: doc.shared, revision: doc.revision, data: doc.data,
     role: doc.role, links: links.rows, members });
@@ -176,17 +416,17 @@ app.get('/api/projects/:id', async (req, res) => {
 function mutate(path, operation) {
   app.post('/api/projects/:id' + path, async (req, res) => {
     const account = req.user.id;
-    const outcome = await db.transaction(async tx => {
+    const outcome = await withStorageLock(() => db.transaction(async tx => {
       const doc = await load(tx, req.params.id, account, true);
       requireThat(doc.role === 'owner' || (doc.role === 'editor' && path === '/save'), 403, '没有编辑权限');
       const targets = await audience(tx, doc);
       const syncs = [];
       const response = await operation(tx, doc, req.body, targets, syncs);
-      return { targets, response, syncs };
-    });
+      return { targets, response, syncs, owner: doc.owner };
+    }));
     notify(outcome.targets);
     for (const item of outcome.syncs) {
-      tileManager?.scheduleProjectSync(item.id, item.data);
+      tileManager.scheduleProjectSync(item.id, item.data, undefined, tileOptions(outcome.owner));
     }
     res.json(outcome.response);
   });
@@ -199,25 +439,37 @@ async function update(tx, doc, data, clocks = {}) {
     WHERE id=$1`, [doc.id, JSON.stringify(data), JSON.stringify(clocks)]);
   return { revision: doc.revision + 1 };
 }
+async function updateWithQuota(tx, doc, data, clocks = {}) {
+  const bytes = await documentBytes(tx, data, clocks);
+  await checkQuota(tx, doc.owner, Math.max(0, bytes - doc.data_bytes));
+  return update(tx, doc, data, clocks);
+}
 mutate('/save', async (tx, doc, body, _targets, syncs) => {
   if (!doc.shared) {
     checkVersion(doc, body);
     const saved = validateGraph(project.parse(body.data));
-    const result = await update(tx, doc, saved);
+    const result = await updateWithQuota(tx, doc, saved);
     syncs.push({ id: doc.id, data: saved });
     return result;
   }
   const next = applyEdits(doc, body);
-  const result = await update(tx, doc, next.data, next.clocks);
+  const result = await updateWithQuota(tx, doc, next.data, next.clocks);
   syncs.push({ id: doc.id, data: next.data });
   // Include the canonical graph when another edit landed while this tab was editing.
   if (body.base !== doc.revision) return { ...result, merged: next.data };
   return result;
 });
+mutate('/rename', async (tx, doc, body) => {
+  const { title } = z.object({ title: z.string().trim().min(1).max(120) }).parse(body);
+  const clocks = doc.shared ? { ...doc.clocks, 'title/title': doc.revision + 1 } : doc.clocks;
+  await updateWithQuota(tx, doc, { ...doc.data, title }, clocks);
+  return { id: doc.id, title };
+});
 mutate('/share', async (tx, doc, body, _targets, syncs) => {
   requireThat(!doc.shared, 400, '请从个人行程中选择路段');
   checkVersion(doc, body);
   const { personal, segment } = extractSegment(doc.data, body);
+  await checkQuota(tx, doc.owner, await documentBytes(tx, segment));
   const id = randomUUID();
   await tx.query('INSERT INTO documents (id,owner,shared,data) VALUES ($1,$2,true,$3)',
     [id, doc.owner, JSON.stringify(segment)]);
@@ -262,25 +514,28 @@ mutate('/links', async (tx, doc, body) => {
 
 app.delete('/api/projects/:id', async (req, res) => {
   const account = req.user.id;
-  const outcome = await db.transaction(async tx => {
-    const doc = await load(tx, req.params.id, account, true);
-    requireThat(doc.role === 'owner', 403, '仅所有者可删除行程');
-    const targets = await audience(tx, doc);
-    if (doc.shared) {
-      const linkers = await tx.query(
-        'SELECT DISTINCT d.owner FROM links l JOIN documents d ON d.id=l.project WHERE l.segment=$1',
-        [doc.id]
-      );
-      for (const row of linkers.rows) targets.push(row.owner);
-    }
-    const tileKeys = await tileManager.releaseProjectTiles(doc.id, tx);
-    await tx.query('DELETE FROM members WHERE doc=$1', [doc.id]);
-    await tx.query('DELETE FROM links WHERE project=$1 OR segment=$1', [doc.id]);
-    await tx.query('DELETE FROM documents WHERE id=$1', [doc.id]);
-    return { targets, tileKeys };
+  const targets = await withStorageLock(async () => {
+    const outcome = await db.transaction(async tx => {
+      const doc = await load(tx, req.params.id, account, true);
+      requireThat(doc.role === 'owner', 403, '仅所有者可删除行程');
+      const targets = await audience(tx, doc);
+      if (doc.shared) {
+        const linkers = await tx.query(
+          'SELECT DISTINCT d.owner FROM links l JOIN documents d ON d.id=l.project WHERE l.segment=$1',
+          [doc.id]
+        );
+        for (const row of linkers.rows) targets.push(row.owner);
+      }
+      const tileKeys = await tileManager.releaseProjectTiles(doc.id, tx);
+      await tx.query('DELETE FROM members WHERE doc=$1', [doc.id]);
+      await tx.query('DELETE FROM links WHERE project=$1 OR segment=$1', [doc.id]);
+      await tx.query('DELETE FROM documents WHERE id=$1', [doc.id]);
+      return { targets, tileKeys };
+    });
+    await tileManager.gcOrphanTiles(outcome.tileKeys);
+    return outcome.targets;
   });
-  notify(outcome.targets);
-  await tileManager.gcOrphanTiles(outcome.tileKeys);
+  notify(targets);
   res.json({});
 });
 
@@ -301,11 +556,13 @@ app.post('/api/projects/:id/tiles/cache', async (req, res) => {
   requireThat(doc.role === 'owner' || doc.role === 'editor', 403, '没有编辑权限');
   const parsed = tileCacheViewportSchema.parse(req.body ?? {});
   const viewport = parsed?.viewport;
+  const storage = await getAccountStorage(doc.owner);
+  if (storage.used_bytes >= storage.quota_bytes) throw quotaError(storage, '个人存储空间已满，无法继续缓存底图');
+  const options = tileOptions(doc.owner);
   if (req.query.wait === '1') {
-    await tileManager.syncProjectTiles(doc.id, doc.data, viewport);
-  } else {
-    void tileManager.syncProjectTiles(doc.id, doc.data, viewport).catch(() => {});
+    return res.json(await tileManager.syncProjectTiles(doc.id, doc.data, viewport, options));
   }
+  void tileManager.syncProjectTiles(doc.id, doc.data, viewport, options).catch(() => {});
   res.json(await tileManager.getProjectTileStatus(doc.id));
 });
 
@@ -344,6 +601,7 @@ app.use((err, req, res, next) => {
   if (err instanceof z.ZodError) return res.status(400).json({ error: '请检查输入或工程数据格式' });
   if (err.code === '23505') return res.status(409).json({ error: '记录已存在' });
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: '无效的 JSON' });
+  if (err.code === 'QUOTA_EXCEEDED') return res.status(413).json({ error: err.message, code: err.code, storage: err.storage });
   if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message });
   console.error('Request failed', err.code, err.name);
   res.status(500).json({ error: '服务器暂时无法保存，请重试' });
@@ -360,9 +618,11 @@ server.on('close', () => {
 
 server.listen(port, '127.0.0.1', async () => {
   try {
-    db = await openDatabase();
-    const cacheDir = db.tileCacheDir || resolveTileCacheDir();
-    tileManager = createTileManager({ db, cacheDir });
+    const opened = await openDatabase();
+    await ensureAdminBootstrap(opened);
+    const cacheDir = opened.tileCacheDir || resolveTileCacheDir();
+    tileManager = createTileManager({ db: opened, cacheDir, withStorageLock });
+    db = opened;
     const address = server.address();
     process.send?.(address.port);
     console.log('RouteMap Studio ready on 127.0.0.1:' + address.port);

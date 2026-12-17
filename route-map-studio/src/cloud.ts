@@ -2,18 +2,41 @@ import type { MapNode, ProjectData, RouteEdge } from './types';
 import { DEFAULT_STYLE } from './presets/samples';
 
 export type Role = 'owner' | 'editor' | 'viewer';
+export type UserRole = 'user' | 'admin';
+export type StorageSummary = {
+  used_bytes: number; project_bytes: number; tile_bytes: number; quota_bytes: number;
+  project_count?: number; shared_count?: number;
+};
+export type ProjectPreview = {
+  nodes: Array<{ lng: number; lat: number; major: boolean }>;
+  routes: Array<Array<[number, number]>>;
+};
 export type Graph = Pick<ProjectData, 'title' | 'nodes' | 'routes'>;
 export type Summary = {
   id: string; title: string; shared: boolean; role: Role; count: number; creator: string; updated_at: string;
+  node_count?: number; days?: number; theme_id?: string; data_bytes?: number;
+  tile_bytes?: number; total_bytes?: number; preview?: ProjectPreview;
 };
-export type Library = { username: string; projects: Summary[] };
+// Existing callers also use Library for the empty state before a response arrives.
+export type Library = { username: string; projects: Summary[]; role?: UserRole; storage?: StorageSummary };
+export type LibraryPayload = Library & { role: UserRole; storage: StorageSummary };
+export type MeInfo = { id: string; username: string; role: UserRole; storage: StorageSummary };
+export type FriendItem = { id: string; username: string; since: string; shared_count: number };
+export type FriendRequest = { id: string; username: string; created_at: string };
+export type FriendsPayload = { friends: FriendItem[]; incoming: FriendRequest[]; outgoing: FriendRequest[] };
+export type AdminUserRow = {
+  id: string; username: string; role: UserRole; storage_quota_bytes: number;
+  used_bytes: number; project_bytes: number; tile_bytes: number; project_count: number;
+  shared_count: number; created_at: string;
+};
+export type AdminUsersPayload = { default_quota_bytes: number; total_used_bytes: number; users: AdminUserRow[] };
 export type Link = { id: string; day: number | null; data: Graph };
 export type CloudDoc = {
   id: string; role: Role; shared: boolean; revision: number; data: Graph | ProjectData;
   links: Link[]; members: { username: string; role: Role }[];
 };
 export type TileCacheStatus = {
-  cached: number; total: number; syncing: boolean; bytes: number; done?: number;
+  cached: number; total: number; syncing: boolean; bytes: number; done?: number; quotaExceeded?: boolean;
 };
 
 const sessionKey = 'routemap.session';
@@ -29,12 +52,14 @@ export function setToken(value?: string) {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number) { super(message); }
+  constructor(message: string, public status: number, public code?: string, public storage?: StorageSummary) {
+    super(message);
+  }
 }
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
   const auth = token();
   const response = await fetch('/api' + path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (auth ?? '') },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
@@ -42,9 +67,65 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401 && auth && token() === auth) window.dispatchEvent(new Event('signedOut'));
-    throw new ApiError(result.error, response.status);
+    throw new ApiError(result.error, response.status, result.code, result.storage);
   }
   return result;
+}
+
+export function fetchMe() {
+  return api<MeInfo>('/me');
+}
+
+export function renameProject(id: string, title: string) {
+  return api<{ id: string; title: string }>(`/projects/${encodeURIComponent(id)}/rename`, { title });
+}
+
+export function deleteProject(id: string) {
+  return api<Record<string, never>>(`/projects/${encodeURIComponent(id)}`, undefined, 'DELETE');
+}
+
+export function fetchFriends() {
+  return api<FriendsPayload>('/friends');
+}
+
+export function requestFriend(username: string) {
+  return api<{ status: 'pending' | 'accepted'; username: string }>('/friends/request', { username });
+}
+
+export function respondFriend(username: string, action: 'accept' | 'reject') {
+  return api<{ status: 'accepted' | 'rejected' }>('/friends/respond', { username, action });
+}
+
+export function removeFriend(username: string) {
+  return api<Record<string, never>>('/friends/remove', { username });
+}
+
+export function fetchAdminUsers() {
+  return api<AdminUsersPayload>('/admin/users');
+}
+
+export function updateUserQuota(userId: string, quotaBytes: number) {
+  return api<{ id: string; storage_quota_bytes: number }>(`/admin/users/${encodeURIComponent(userId)}/quota`,
+    { quota_bytes: quotaBytes });
+}
+
+export function updateUserRole(userId: string, role: UserRole) {
+  return api<{ id: string; role: UserRole }>(`/admin/users/${encodeURIComponent(userId)}/role`, { role });
+}
+
+export function updateAdminSettings(defaultQuotaBytes: number) {
+  return api<{ default_quota_bytes: number }>('/admin/settings', { default_quota_bytes: defaultQuotaBytes });
+}
+
+export function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = Number.isFinite(bytes) ? Math.max(0, bytes) : 0;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${Number(value.toFixed(unit ? 1 : 0))} ${units[unit]}`;
 }
 
 export function tileStatus(id: string) {
