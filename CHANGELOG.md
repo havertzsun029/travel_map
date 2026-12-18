@@ -4,6 +4,23 @@
 
 ---
 
+## `v2.4.0-cloud.1`（2026-12-18，当前分支 `feat/multi-user-projects`，已完成腾讯云隔离环境验收，待切换线上）
+
+### 变更摘要
+
+- **多级项目嵌套、权限向下继承与项目引用**：在服务端新增 `documents.parent_id` 嵌套关系与 `project_references` 项目引用表，完整项目支持直接授权（`members`）与沿祖先链向下继承最高权限，禁止同树重复引用与包含/引用混合循环，删除含子项目的父项目时严格拦截；权限列表仅向项目所有者开放，撤权自动清理失权引用（Ghost References）且不泄露不可见祖先名称或路径。
+- **完整项目实体级协作同步与草稿保护**：升级 `server/graph.mjs`、`server/main.mjs` 与 `src/cloud.ts`，支持协作完整项目的实体级乐观并发合并（`applyProjectPatch`）与单人转协作自动切换，保留所有者样式/视口归属，协作者平移/调样式互不覆盖；新增未保存修改降级/撤权保护，支持取消离开、导出 JSON 备份草稿或显式放弃。
+- **Adobe 图层风项目导航与视觉细节优化**：新增 `ProjectNav.tsx`、`ProjectDialogs.tsx`、`projectTree.ts`、`project-ui.css` 与 `overlayLabels.ts`；在保留 44px 单顶栏与昼夜双色中性灰体系的前提下，实现可折叠多级项目树、真实路线微缩图、工作台卡片下级树展开、叠加路线点击跳转来源与返回按钮（净空模式下自动隐藏）、叠加地名空间哈希避让、`查看全图` 视口定位（支持引用后一键定位及只读成员使用）以及包含子项目/可见引用的缩略图与统计聚合（存储体积仍归属原所有者）。
+- **旧版数据无缝兼容**：保留独立/桌面单机模式与旧版单独共享路段（`shared` / `links`）、GeoJSON 导入、往返航班及 PNG/SVG 导出能力；新增架构文档 `docs/cloud-projects.md`。
+
+### 验证状态
+
+- 本机与腾讯云 Ubuntu Node `v24.14.1` 隔离环境均通过 `npm run build`（`tsc -b && vite build`）及 `npm test`（10/10 服务端集成测试通过，含新增 `server/nesting-references.test.mjs`）。
+- 腾讯云隔离环境通过全部 Playwright 多账号端到端验证：`sync`（三浏览器实时协作/撤销/降级/撤权）、`workflow`（建子项目/共享/添加到我的旅行/移除保留源项目/返回与搜索）、`unsaved`（未保存降级只读草稿保护与 JSON 备份）、`legacy`（GeoJSON 导入/往返航班/PNG&SVG 导出/旧版路段协作）及 `verify-polish`（纯引用行程缩略图统计与 `查看全图` 交互）。
+- 本机无头 Edge 中文字体环境完成昼/夜双色桌面视觉验收。线上生产服务暂未切换，待确认后发布。
+
+---
+
 ## `v2.3.1-cloud.1`（2026-12-18，已部署 `v231-cloud1-20261218`）
 
 ### 变更摘要
