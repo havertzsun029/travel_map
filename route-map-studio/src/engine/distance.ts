@@ -72,10 +72,83 @@ export function formatDistanceCompact(km: number): string {
 }
 
 /**
- * Decode Google / MOTIS encoded polyline with configurable precision (default 5, MOTIS uses 7).
- * Uses BigInt to avoid 32-bit signed bitwise overflow for precision >= 7 at high longitudes (e.g. Hong Kong 114°E).
+ * Format center coordinates into restrained editorial DMS string, e.g. "30°08'N · 120°43'E"
+ */
+export function formatEditorialCoords(lng: number, lat: number): string {
+  const fmt = (val: number, pos: string, neg: string) => {
+    const dir = val >= 0 ? pos : neg;
+    const abs = Math.abs(val);
+    const deg = Math.floor(abs);
+    const min = Math.floor((abs - deg) * 60);
+    return `${deg}°${String(min).padStart(2, '0')}'${dir}`;
+  };
+  return `${fmt(lat, 'N', 'S')} · ${fmt(lng, 'E', 'W')}`;
+}
+
+/**
+ * Compute minimalist metric scale bar width (px) and clean label at a given latitude & zoom.
+ */
+export function computeScaleBar(
+  lat: number,
+  zoom: number,
+  maxWidthPx = 86
+): { widthPx: number; label: string } {
+  const clampedLat = Math.max(-85, Math.min(85, lat));
+  const metersPerPx =
+    (156543.03392 * Math.cos((clampedLat * Math.PI) / 180)) / Math.pow(2, zoom);
+  const maxMeters = metersPerPx * maxWidthPx;
+
+  const niceSteps = [
+    20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000,
+    1000000, 2000000,
+  ];
+  let chosen = niceSteps[0];
+  for (const step of niceSteps) {
+    if (step <= maxMeters) chosen = step;
+    else break;
+  }
+
+  const widthPx = Math.max(24, Math.min(maxWidthPx, chosen / Math.max(1e-6, metersPerPx)));
+  const label = chosen >= 1000 ? `${chosen / 1000} km` : `${chosen} m`;
+  return { widthPx: Math.round(widthPx), label };
+}
+
+/**
+ * Encode [lng, lat][] into compact Google/MOTIS polyline string (BigInt-safe for precision 6..7).
+ */
+export function encodeEncodedPolyline(coords: LngLat[], precision = 6): string {
+  if (coords.length === 0) return '';
+  const factor = Math.pow(10, precision);
+  let lastLat = 0n;
+  let lastLng = 0n;
+  const out: string[] = [];
+
+  const encodeSigned = (val: bigint) => {
+    let v = val < 0n ? ~(val << 1n) : val << 1n;
+    while (v >= 0x20n) {
+      out.push(String.fromCharCode(Number((0x20n | (v & 0x1fn)) + 63n)));
+      v >>= 5n;
+    }
+    out.push(String.fromCharCode(Number(v + 63n)));
+  };
+
+  for (const [lngNum, latNum] of coords) {
+    const lat = BigInt(Math.round(latNum * factor));
+    const lng = BigInt(Math.round(lngNum * factor));
+    encodeSigned(lat - lastLat);
+    encodeSigned(lng - lastLng);
+    lastLat = lat;
+    lastLng = lng;
+  }
+  return out.join('');
+}
+
+/**
+ * Decode Google / MOTIS encoded polyline with configurable precision (default 7, saved JSON uses 6).
+ * Uses BigInt to avoid 32-bit signed bitwise overflow for precision >= 7 at high longitudes.
  */
 export function decodeEncodedPolyline(encoded: string, precision = 7): LngLat[] {
+  if (!encoded) return [];
   const factor = Math.pow(10, precision);
   const coords: LngLat[] = [];
   let index = 0;
@@ -174,7 +247,6 @@ function chainEdgesInGroup(group: RouteEdge[]): RouteEdge[] {
   const result: RouteEdge[] = [];
 
   while (remaining.length > 0) {
-    // Prefer starting from an edge whose fromId has no incoming edge in remaining
     const toIds = new Set(remaining.map((e) => e.toId));
     let startIdx = remaining.findIndex((e) => !toIds.has(e.fromId));
     if (startIdx === -1) startIdx = 0;
@@ -182,7 +254,6 @@ function chainEdgesInGroup(group: RouteEdge[]): RouteEdge[] {
     let current = remaining.splice(startIdx, 1)[0];
     result.push(current);
 
-    // Follow connected outgoing edges from current.toId
     while (true) {
       const nextIdx = remaining.findIndex((e) => e.fromId === current.toId);
       if (nextIdx === -1) break;
@@ -196,13 +267,12 @@ function chainEdgesInGroup(group: RouteEdge[]): RouteEdge[] {
 
 /**
  * Sort routes by trip day ascending (Day 1..20, unassigned at end).
- * - chainWithinDay=false: stable sort preserving user's manual order within each day.
- * - chainWithinDay=true: also chains connected legs (A->B->C) within each day.
  */
 export function sortRoutesByDay(routes: RouteEdge[], chainWithinDay = false): RouteEdge[] {
   if (routes.length <= 1) return routes;
 
-  const dayOf = (r: RouteEdge) => (typeof r.day === 'number' && r.day > 0 ? r.day : Number.MAX_SAFE_INTEGER);
+  const dayOf = (r: RouteEdge) =>
+    typeof r.day === 'number' && r.day > 0 ? r.day : Number.MAX_SAFE_INTEGER;
   const stableSorted = [...routes].sort((a, b) => dayOf(a) - dayOf(b));
 
   if (!chainWithinDay) return stableSorted;
@@ -228,6 +298,7 @@ export function sortRoutesByDay(routes: RouteEdge[], chainWithinDay = false): Ro
  */
 export function sortNodesByDay(nodes: MapNode[]): MapNode[] {
   if (nodes.length <= 1) return nodes;
-  const dayOf = (n: MapNode) => (typeof n.day === 'number' && n.day > 0 ? n.day : Number.MAX_SAFE_INTEGER);
+  const dayOf = (n: MapNode) =>
+    typeof n.day === 'number' && n.day > 0 ? n.day : Number.MAX_SAFE_INTEGER;
   return [...nodes].sort((a, b) => dayOf(a) - dayOf(b));
 }

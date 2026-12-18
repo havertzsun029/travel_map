@@ -1,7 +1,7 @@
 {
   "name": "route-map-studio",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.3.1",
   "author": "Octdafu",
   "description": "有机旅行路线图工坊 · 支持多交通规划、精准搜索与超清 PNG/SVG 导出",
   "main": "electron/main.cjs",

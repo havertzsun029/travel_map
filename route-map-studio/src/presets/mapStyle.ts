@@ -1,5 +1,5 @@
 import type { LayerSpecification, StyleSpecification } from 'maplibre-gl';
-import type { RouteMode, StyleConfig } from '../types';
+import type { NodeIcon, RouteMode, StyleConfig } from '../types';
 
 export interface FontPreset {
   id: string;
@@ -17,7 +17,7 @@ export const FONT_PRESETS: FontPreset[] = [
     label: 'いろはマル',
     langTag: '日文',
     preview: '金沢 · 高山',
-    description: '温柔圆角明朝（原图同款）',
+    description: '温柔圆角明朝（日文原图风）',
   },
   {
     id: 'lxgw-wenkai',
@@ -37,22 +37,63 @@ export const FONT_PRESETS: FontPreset[] = [
   },
 ];
 
+/**
+ * Map label font stack.
+ * Note: For Fraunces Soft and custom fonts, ALWAYS fall back to LXGW WenKai (full CJK)
+ * rather than Japanese Irohamaru to prevent missing Simplified Chinese glyphs.
+ */
 export function buildFontStack(primaryFamily: string): string {
-  const clean = primaryFamily.replace(/"/g, '');
+  const clean = primaryFamily.replace(/"/g, '').trim() || 'LXGW WenKai';
   if (clean === 'LXGW WenKai') {
-    return `"LXGW WenKai", "Fraunces Soft", "Irohamaru", "Hiragino Mincho ProN", serif`;
+    return `"LXGW WenKai", "Fraunces Soft", "Hiragino Mincho ProN", serif`;
   }
   if (clean === 'Fraunces Soft') {
-    return `"Fraunces Soft", "Irohamaru", "LXGW WenKai", Georgia, serif`;
+    return `"Fraunces Soft", "LXGW WenKai", Georgia, serif`;
   }
-  return `"${clean}", "Irohamaru", "LXGW WenKai", "Hiragino Mincho ProN", serif`;
+  if (clean === 'Irohamaru') {
+    return `"Irohamaru", "LXGW WenKai", "Fraunces Soft", "Hiragino Mincho ProN", serif`;
+  }
+  return `"${clean}", "LXGW WenKai", "Fraunces Soft", serif`;
+}
+
+/**
+ * Poster HUD font stack (Title vs Stats/Legend).
+ * In 'auto' mode:
+ * - Stats & Legend follow HUD language (zh -> LXGW WenKai so Chinese labels never mix with Japanese glyphs; en -> Fraunces Soft).
+ * - Title uses the map font stack (where Fraunces Soft cleanly falls back to LXGW WenKai for Chinese).
+ */
+export function buildHudFontStack(
+  style: StyleConfig,
+  role: 'title' | 'meta' = 'title'
+): string {
+  const pref = style.hud.hudFont ?? 'auto';
+  if (pref === 'LXGW WenKai' || pref === 'Irohamaru' || pref === 'Fraunces Soft') {
+    return buildFontStack(pref);
+  }
+  if (pref === 'map') {
+    return buildFontStack(style.fontFamily);
+  }
+  // 'auto'
+  if (role === 'meta') {
+    return style.hud.language === 'zh'
+      ? buildFontStack('LXGW WenKai')
+      : buildFontStack('Fraunces Soft');
+  }
+  return buildFontStack(style.fontFamily);
+}
+
+/**
+ * Subtitle font stack: Fraunces Soft for Latin/numbers + LXGW WenKai for Chinese (no harsh sans-serif fallback).
+ */
+export function buildSubtitleFontStack(): string {
+  return `"Fraunces Soft", "LXGW WenKai", Georgia, serif`;
 }
 
 export const MAX_TRIP_DAYS = 20;
 export const DAY_OPTIONS = Array.from({ length: MAX_TRIP_DAYS }, (_, i) => i + 1);
 
 /**
- * Restrained editorial palette when "按天数区分颜色" is enabled
+ * Restrained 20-day editorial palette when "按天数微调路线色阶" is enabled
  */
 export const DAY_PALETTE: Array<{ stroke: string; glow: string }> = [
   { stroke: '#F5EBC8', glow: '#F0A63E' }, // Day 1: Champagne Gold
@@ -67,6 +108,14 @@ export const DAY_PALETTE: Array<{ stroke: string; glow: string }> = [
   { stroke: '#DCEBBF', glow: '#84B84A' }, // Day 10: Olive Moss
   { stroke: '#CFD6FA', glow: '#6B82F0' }, // Day 11: Periwinkle Dusk
   { stroke: '#F2D2EB', glow: '#CE72BA' }, // Day 12: Plum Mist
+  { stroke: '#F6DFC4', glow: '#D98A4E' }, // Day 13: Sandstone Amber
+  { stroke: '#C6E5F5', glow: '#3E9CD6' }, // Day 14: Fjord Azure
+  { stroke: '#D3EDCE', glow: '#5CA85E' }, // Day 15: Cedar Sage
+  { stroke: '#F6D1D8', glow: '#D96682' }, // Day 16: Camellia Blush
+  { stroke: '#E5DCFA', glow: '#8A6BE0' }, // Day 17: Wisteria Glow
+  { stroke: '#D4ECE8', glow: '#47A89E' }, // Day 18: Seafoam Jade
+  { stroke: '#F3E5B5', glow: '#C99B30' }, // Day 19: Honey Brass
+  { stroke: '#D7DDF2', glow: '#7A8CE0' }, // Day 20: Nordic Slate
 ];
 
 export function getRouteVisualColors(
@@ -79,25 +128,46 @@ export function getRouteVisualColors(
   return { stroke: style.routeColor, glow: style.routeGlowColor };
 }
 
+/**
+ * Distinct, restrained editorial dash patterns for all 6 transport modes:
+ * - road: continuous solid line
+ * - transit: sleek dash-dot
+ * - rail: crisp railway dashes
+ * - walking: fine dotted line
+ * - free-curve (ferry/arc): airy medium-short dash
+ * - flight: long sweeping sky dash
+ */
 export function getRouteDashArray(
   mode: RouteMode,
   differentiateModes: boolean
 ): number[] | undefined {
   if (!differentiateModes) return undefined;
   switch (mode) {
-    case 'walking':
-      return [2.2, 4.2];
-    case 'free-curve':
-      return [6, 5];
-    case 'rail':
-      return [10, 3.2];
-    case 'transit':
-      return undefined; // solid glowing transit line
     case 'road':
+      return undefined;
+    case 'transit':
+      return [12, 3.5, 2, 3.5];
+    case 'rail':
+      return [7.5, 3.5];
+    case 'walking':
+      return [1.6, 4.2];
+    case 'free-curve':
+      return [4.5, 4.8];
+    case 'flight':
+      return [14, 6];
     default:
       return undefined;
   }
 }
+
+export const ROUTE_MODE_ORDER: RouteMode[] = [
+  'transit',
+  'rail',
+  'walking',
+  'road',
+  'free-curve',
+  'flight',
+];
 
 export const ROUTE_MODE_META: Record<
   RouteMode,
@@ -107,33 +177,53 @@ export const ROUTE_MODE_META: Record<
     label: '公共交通',
     shortLabel: '公交/地铁',
     enLabel: 'Transit',
-    description: '地铁 / 巴士 / 电车 / 渡轮（香港等城市首选）',
+    description: '地铁 / 巴士 / 电车（点划线区分，香港/东京等城市首选）',
   },
   rail: {
     label: '铁路轨道',
     shortLabel: '铁路',
     enLabel: 'Rail',
-    description: '严格沿真实铁轨 / 地铁 / 缆车轨道生成',
+    description: '严格沿真实铁轨 / 高铁 / 新干线 / 地铁轨道生成',
   },
   walking: {
     label: '城市步行',
     shortLabel: '步行',
     enLabel: 'Walk',
-    description: '人行道 / 步道 / 海滨长廊（Citywalk）',
+    description: '人行道 / 步道 / 海滨长廊（细圆点虚线）',
   },
   road: {
     label: '自驾公路',
     shortLabel: '公路',
     enLabel: 'Drive',
-    description: '沿高速与干道平滑贴合（长途自驾）',
+    description: '沿高速与干道平滑贴合（连续实线）',
   },
   'free-curve': {
-    label: '自由弧线',
-    shortLabel: '渡轮/航线',
-    enLabel: 'Ferry / Air',
-    description: '跨海渡轮、航线或自由手绘贝塞尔曲线',
+    label: '渡轮/弧线',
+    shortLabel: '渡轮',
+    enLabel: 'Ferry',
+    description: '跨海渡轮、游船或自由手绘贝塞尔弧线',
+  },
+  flight: {
+    label: '航班航线',
+    shortLabel: '航班',
+    enLabel: 'Flight',
+    description: '跨城/跨国大圆航线弧线（长虚线高拱弧）',
   },
 };
+
+export const NODE_ICON_META: Record<
+  NodeIcon,
+  { label: string; shortLabel: string; description: string }
+> = {
+  dot: { label: '光点', shortLabel: '光点', description: '经典柔和光点（默认）' },
+  airport: { label: '机场', shortLabel: '机场', description: '极简飞机标识' },
+  station: { label: '车站', shortLabel: '车站', description: '高铁/关键枢纽站双框标识' },
+  port: { label: '码头', shortLabel: '码头', description: '渡轮码头菱形标识' },
+  start: { label: '起点', shortLabel: '起点', description: '行程起点（空心光环）' },
+  end: { label: '终点', shortLabel: '终点', description: '行程终点（星芒靶环）' },
+};
+
+export const NODE_ICON_ORDER: NodeIcon[] = ['dot', 'airport', 'station', 'port', 'start', 'end'];
 
 export interface ThemePreset {
   id: string;
@@ -161,6 +251,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       basemapRoadOpacity: 0.9,
       basemapRailOpacity: 0.65,
       basemapBoundaryOpacity: 0.55,
+      basemapCoastlineOpacity: 0.45,
     },
   },
   {
@@ -181,6 +272,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       basemapRoadOpacity: 0.85,
       basemapRailOpacity: 0.6,
       basemapBoundaryOpacity: 0.5,
+      basemapCoastlineOpacity: 0.45,
     },
   },
   {
@@ -201,6 +293,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       basemapRoadOpacity: 0.85,
       basemapRailOpacity: 0.65,
       basemapBoundaryOpacity: 0.55,
+      basemapCoastlineOpacity: 0.5,
     },
   },
   {
@@ -221,6 +314,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       basemapRoadOpacity: 0.82,
       basemapRailOpacity: 0.6,
       basemapBoundaryOpacity: 0.5,
+      basemapCoastlineOpacity: 0.45,
     },
   },
   {
@@ -241,6 +335,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       basemapRoadOpacity: 0.75,
       basemapRailOpacity: 0.6,
       basemapBoundaryOpacity: 0.45,
+      basemapCoastlineOpacity: 0.4,
     },
   },
 ];
@@ -259,19 +354,26 @@ export function isLightColor(hex: string): boolean {
 }
 
 /**
- * Custom dark monochrome basemap enhanced for BOTH regional trips (Japan/Europe)
- * AND dense urban transit cities (Hong Kong / Tokyo / Singapore):
- * includes subtle urban rail/subway/transit texture & fine city streets!
+ * Custom dark/light monochrome basemap enhanced with subtle coastline contour,
+ * urban rail/subway network, and fine city streets.
  */
+export function authorizeTileRequest(url: string, cloudTileBase?: string, token?: string) {
+  return cloudTileBase && token && url.startsWith(`${cloudTileBase}/`)
+    ? { url, headers: { Authorization: `Bearer ${token}` } }
+    : { url };
+}
+
 export function createBasemapStyle(style: StyleConfig, cloudTileBase?: string): StyleSpecification {
   const light = isLightColor(style.basemapLandColor);
   const roadOp = Math.max(0, Math.min(1.5, style.basemapRoadOpacity));
   const railOp = Math.max(0, Math.min(1.5, style.basemapRailOpacity ?? 0.65));
   const bndOp = Math.max(0, Math.min(1, style.basemapBoundaryOpacity));
+  const coastOp = Math.max(0, Math.min(1, style.basemapCoastlineOpacity ?? 0.45));
 
   const useMapbox =
     style.basemapProvider === 'mapbox' && style.mapboxToken.trim().startsWith('pk.');
 
+  const colCoastline = light ? '#BEB6A8' : '#3A3D44';
   const colMotorway = light ? '#B8B1A5' : '#4E4E4E';
   const colTrunk = light ? '#C4BEB2' : '#434343';
   const colPrimary = light ? '#CCC7BC' : '#3B3B3B';
@@ -289,7 +391,7 @@ export function createBasemapStyle(style: StyleConfig, cloudTileBase?: string): 
     const token = encodeURIComponent(style.mapboxToken.trim());
     return {
       version: 8,
-      name: 'RouteMap Studio v2 Mapbox Dark',
+      name: 'RouteMap Studio v2.3 Mapbox Dark',
       sources: {
         composite: {
           type: 'vector',
@@ -309,6 +411,17 @@ export function createBasemapStyle(style: StyleConfig, cloudTileBase?: string): 
           source: 'composite',
           'source-layer': 'water',
           paint: { 'fill-color': style.basemapWaterColor },
+        },
+        {
+          id: 'water-coastline',
+          type: 'line',
+          source: 'composite',
+          'source-layer': 'water',
+          paint: {
+            'line-color': colCoastline,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.55, 10, 0.95],
+            'line-opacity': clampOp(coastOp * 0.8),
+          },
         },
         {
           id: 'waterway',
@@ -475,7 +588,7 @@ export function createBasemapStyle(style: StyleConfig, cloudTileBase?: string): 
   // Default: Free OpenFreeMap Planet vector tiles
   return {
     version: 8,
-    name: 'RouteMap Studio v2 OpenFreeMap Dark',
+    name: 'RouteMap Studio v2.3 OpenFreeMap Dark',
     sources: {
       openmaptiles: {
         type: 'vector',
@@ -500,6 +613,17 @@ export function createBasemapStyle(style: StyleConfig, cloudTileBase?: string): 
         'source-layer': 'water',
         paint: {
           'fill-color': style.basemapWaterColor,
+        },
+      },
+      {
+        id: 'water-coastline',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'water',
+        paint: {
+          'line-color': colCoastline,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.55, 10, 0.95],
+          'line-opacity': clampOp(coastOp * 0.8),
         },
       },
       {
@@ -592,7 +716,6 @@ export function createBasemapStyle(style: StyleConfig, cloudTileBase?: string): 
           'line-opacity': clampOp(0.95 * roadOp),
         },
       },
-      // Enhanced rail/subway/transit network layer for cities like Hong Kong & Tokyo
       {
         id: 'road-rail',
         type: 'line',

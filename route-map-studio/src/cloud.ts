@@ -1,5 +1,5 @@
 import type { MapNode, ProjectData, RouteEdge } from './types';
-import { DEFAULT_STYLE } from './presets/samples';
+import { DEFAULT_HUD, DEFAULT_STYLE } from './presets/samples';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 export type UserRole = 'user' | 'admin';
@@ -180,7 +180,14 @@ export function cacheTiles(id: string, viewport?: { center: [number, number]; zo
 }
 
 export function initialProject(doc: CloudDoc): ProjectData {
-  if ('style' in doc.data) return doc.data;
+  if ('style' in doc.data) return {
+    ...doc.data,
+    style: {
+      ...DEFAULT_STYLE,
+      ...doc.data.style,
+      hud: { ...DEFAULT_HUD, ...doc.data.style.hud },
+    },
+  };
   const { nodes } = doc.data;
   const lng = nodes.map(n => n.lng);
   const lat = nodes.map(n => n.lat);

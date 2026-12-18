@@ -3,6 +3,8 @@ export type Point2D = [number, number]; // [x, y] in pixels
 
 export type NodeTier = 'major' | 'minor';
 
+export type NodeIcon = 'dot' | 'airport' | 'station' | 'port' | 'start' | 'end';
+
 export type LabelDirection =
   | 'right'
   | 'left'
@@ -19,7 +21,11 @@ export interface MapNode {
   lng: number;
   lat: number;
   tier: NodeTier;
-  /** Optional trip day number (1, 2, 3...) */
+  /** Optional subtle semantic marker style (default 'dot') */
+  icon?: NodeIcon;
+  /** Hide label on map while keeping the marker */
+  hideLabel?: boolean;
+  /** Optional trip day number (1..20) */
   day?: number;
   /** Pixel offset from node dot center to label anchor point */
   labelOffset: [number, number];
@@ -27,7 +33,7 @@ export interface MapNode {
   labelAnchor: 'start' | 'middle' | 'end';
 }
 
-export type RouteMode = 'road' | 'transit' | 'rail' | 'walking' | 'free-curve';
+export type RouteMode = 'road' | 'transit' | 'rail' | 'walking' | 'free-curve' | 'flight';
 export type TransitPreference = 'all' | 'rail' | 'bus' | 'ferry';
 
 export interface TransitOption {
@@ -57,6 +63,8 @@ export interface RouteEdge {
   viaPoints: LngLat[];
   /** Cached geometry from Transitous / BRouter / OSRM / Mapbox */
   rawCoords: LngLat[];
+  /** Compact encoded polyline used in saved JSON (precision 6) */
+  encodedCoords?: string;
   /** Real routed length in kilometers */
   distanceKm?: number;
   /** Transit line summary e.g. "AEL", "TWL", "Bus 6X" */
@@ -65,7 +73,7 @@ export interface RouteEdge {
   transitPreference?: TransitPreference;
   /** Optional per-route smoothness override (0..1). Undefined uses global style.smoothness */
   smoothness?: number;
-  /** Arch amount for 2-point free-curve mode (-0.6..0.6) */
+  /** Arch amount for 2-point free-curve / flight mode (-0.6..0.6) */
   curveArch?: number;
   /** Runtime UI state (not persisted) */
   loading?: boolean;
@@ -79,12 +87,17 @@ export type BasemapProvider = 'openfreemap' | 'mapbox';
 export type ToolMode = 'select' | 'add-node' | 'connect';
 export type HudCorner = 'top-left' | 'bottom-left' | 'top-right' | 'bottom-right';
 export type HudLanguage = 'zh' | 'en';
+export type HudFontPreference = 'auto' | 'map' | 'LXGW WenKai' | 'Irohamaru' | 'Fraunces Soft';
 
 export interface MapHudConfig {
   /** Show poster title & stats card inside the export frame */
   showPosterHud: boolean;
   corner: HudCorner;
   language: HudLanguage;
+  /** Independent font override for Poster HUD ('auto' avoids Japanese glyph fallback on Chinese text) */
+  hudFont?: HudFontPreference;
+  /** Poster title size in px (default 22) */
+  titleFontSize?: number;
   subtitle: string;
   /** Optional date range text e.g. "2026.05.01 — 05.03" */
   dateRange: string;
@@ -94,7 +107,13 @@ export interface MapHudConfig {
   showLegend: boolean;
   /** Show subtle distance badges along each route on the map */
   showRouteDistances: boolean;
-  /** Differentiate transit modes with subtle stroke patterns (dashed walking/ferry, etc.) */
+  /** Show subtle direction chevrons along each route */
+  showDirectionArrows?: boolean;
+  /** Show minimalist metric scale bar inside the crop frame */
+  showScaleBar?: boolean;
+  /** Show subtle viewport center coordinates inside the HUD */
+  showCoordinates?: boolean;
+  /** Differentiate transit modes with distinct stroke patterns */
   differentiateModes: boolean;
   /** Tint routes subtly by Day number */
   colorByDay: boolean;
@@ -118,13 +137,21 @@ export interface StyleConfig {
   basemapLandColor: string;
   basemapWaterColor: string;
   basemapRoadOpacity: number; // 0..1.5
-  basemapRailOpacity: number; // 0..1.5 (helps dense transit cities like Hong Kong / Tokyo)
+  basemapRailOpacity: number; // 0..1.5
   basemapBoundaryOpacity: number; // 0..1
+  basemapCoastlineOpacity?: number; // 0..1
   showReferenceLabels: boolean;
   aspectRatio: AspectRatio;
   basemapProvider: BasemapProvider;
   mapboxToken: string;
   hud: MapHudConfig;
+}
+
+export interface CustomThemePreset {
+  id: string;
+  name: string;
+  createdAt: number;
+  patch: Partial<StyleConfig>;
 }
 
 export interface ProjectData {

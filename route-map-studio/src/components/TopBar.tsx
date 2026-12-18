@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Maximize2, Moon, MoreHorizontal, PanelLeft, Sun, Undo2 } from 'lucide-react';
+import { ArrowLeft, Maximize2, Moon, MoreHorizontal, PanelLeft, Redo2, Sun, Undo2 } from 'lucide-react';
 import type { UiTheme } from '../theme';
 
 interface TopBarProps {
@@ -16,22 +16,23 @@ interface TopBarProps {
   cloudStatus?: ReactNode;
   cloudActions?: ReactNode;
   canUndo: boolean;
+  canRedo: boolean;
   onUndo: () => void;
+  onRedo: () => void;
   onLoadSample: () => void;
   onClearAll: () => void;
   onSaveJson: () => void;
-  onLoadJson: (file: File) => void;
+  onOpenImportModal: () => void;
 }
 
 export function TopBar({
   viewer, shared, title, onChangeTitle, leftOpen, onToggleLeft, onToggleZen,
   theme, onToggleTheme, onBack, cloudStatus, cloudActions, canUndo, onUndo, onLoadSample,
-  onClearAll, onSaveJson, onLoadJson,
+  onClearAll, onSaveJson, onOpenImportModal, canRedo, onRedo,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const themeLabel = theme === 'dark' ? '切换至日间主题' : '切换至夜间主题';
 
   useEffect(() => {
@@ -83,6 +84,11 @@ export function TopBar({
             <Undo2 size={16} />
           </button>
         )}
+        {!viewer && !shared && (
+          <button className="studio-button studio-icon" title="重做 (Ctrl/⌘+Shift+Z)" aria-label="重做" onClick={onRedo} disabled={!canRedo}>
+            <Redo2 size={16} />
+          </button>
+        )}
         <div ref={menuRef} className="relative" onKeyDown={(e) => {
           if (e.key !== 'Escape' || !menuOpen) return;
           e.stopPropagation();
@@ -101,15 +107,10 @@ export function TopBar({
               </>}
               <button className="studio-button justify-start" onClick={() => runFileAction(onSaveJson)}>导出 JSON</button>
               {!viewer && !shared && (
-                <button className="studio-button justify-start" onClick={() => runFileAction(() => fileRef.current?.click())}>打开 JSON</button>
+                <button className="studio-button justify-start" onClick={() => runFileAction(onOpenImportModal)}>导入</button>
               )}
             </div>
           )}
-          <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onLoadJson(file);
-            e.target.value = '';
-          }} />
         </div>
         <button className="studio-button studio-icon" title={themeLabel} aria-label={themeLabel} onClick={onToggleTheme}>
           {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}

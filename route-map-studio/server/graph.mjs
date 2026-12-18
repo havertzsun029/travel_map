@@ -12,11 +12,13 @@ const coords = z.tuple([lng, lat]);
 const node = z.object({
   id, name: z.string().max(512), lng, lat,
   tier: z.enum(['major','minor']), day,
+  icon: z.enum(['dot', 'airport', 'station', 'port', 'start', 'end']).optional(),
+  hideLabel: z.boolean().optional(),
   labelOffset: z.tuple([z.number(),z.number()]), labelAnchor: z.enum(['start','middle','end']),
 });
 const route = z.object({
   id, fromId: id, toId: id, day,
-  mode: z.enum(['transit','rail','road','walking','free-curve']),
+  mode: z.enum(['transit','rail','road','walking','free-curve','flight']),
   viaPoints: z.array(coords).max(500), rawCoords: z.array(coords).max(100000),
   distanceKm: z.number().nonnegative().optional(), transitSummary: z.string().max(512).optional(),
   transitPreference: z.enum(['all', 'rail', 'bus', 'ferry']).optional(),
@@ -45,14 +47,14 @@ export const edits = z.object({
 export function validateGraph(data) {
   const nodes = new Set(data.nodes.map(n => n.id));
   const routes = new Set(data.routes.map(r => r.id));
-  const pairs = new Set();
+  const legs = new Set();
   requireThat(nodes.size === data.nodes.length && routes.size === data.routes.length, 400, '站点或路段 ID 重复');
   for (const edge of data.routes) {
-    const key = [edge.fromId, edge.toId].sort().join('/');
+    const key = JSON.stringify([edge.fromId, edge.toId, edge.mode, edge.day]);
     requireThat(nodes.has(edge.fromId) && nodes.has(edge.toId) && edge.fromId !== edge.toId,
       409, '站点已变动，请重新选择路线');
-    requireThat(!pairs.has(key), 409, '两站间已有连线');
-    pairs.add(key);
+    requireThat(!legs.has(key), 409, '当天已存在相同方向和交通方式的路线');
+    legs.add(key);
   }
   requireThat(Buffer.byteLength(JSON.stringify(data)) <= 8 * 1024 * 1024, 413, '行程超过 8 MB');
   return data;

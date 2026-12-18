@@ -13,6 +13,10 @@ export interface RouteFetchResult {
 
 const routeCache = new Map<string, RouteFetchResult>();
 
+export function clearRouteCache(): void {
+  routeCache.clear();
+}
+
 function makeCacheKey(
   mode: RouteMode,
   points: LngLat[],
@@ -53,16 +57,17 @@ function getTransitModesParam(preference: TransitPreference): string {
   }
 }
 
-/**
- * Estimate a daytime departure timestamp (approx 10:00 local solar time on the
- * current or next day) so planning a trip at night still returns normal daytime
- * subway, bus, and ferry options rather than night-only services.
- */
 function buildDaytimeIso(lng: number): string {
   const offsetHours = Math.round(lng / 15);
   const now = new Date();
-  const utcDay = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 10 - offsetHours, 0, 0);
-  // Pick a timestamp close to "now" (within 24h) so it stays inside active GTFS feeds
+  const utcDay = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+    10 - offsetHours,
+    0,
+    0
+  );
   let targetMs = utcDay;
   if (targetMs < now.getTime() - 12 * 3600 * 1000) {
     targetMs += 24 * 3600 * 1000;
@@ -169,10 +174,6 @@ function parseTransitousItineraries(itineraries: any[]): TransitOption[] {
   return walkOnlyCandidates.slice(0, 1);
 }
 
-/**
- * 1. Transitous MOTIS Public Transit Router (Global GTFS: HK MTR/Bus/Ferry, Japan, Europe, etc.)
- * Returns deduplicated candidate itineraries so users can manually choose/modify the exact transit route.
- */
 async function fetchTransitousLegOptions(
   from: LngLat,
   to: LngLat,
@@ -209,7 +210,6 @@ async function fetchTransitousRoute(
   waypoints: LngLat[],
   preference: TransitPreference
 ): Promise<RouteFetchResult | null> {
-  // Direct A -> B: preserve full list of candidate itineraries for manual selection
   if (waypoints.length === 2) {
     const options = await fetchTransitousLegOptions(waypoints[0], waypoints[1], preference);
     if (options.length === 0) return null;
@@ -224,7 +224,6 @@ async function fetchTransitousRoute(
     };
   }
 
-  // Multi-waypoint transit route (with user-inserted viaPoints): chain consecutive legs
   const allCoords: LngLat[] = [];
   const allLabels: string[] = [];
 
@@ -249,9 +248,6 @@ async function fetchTransitousRoute(
   };
 }
 
-/**
- * 2. BRouter Rail Profile (Pure OSM Railway / Subway / Tram / Funicular track routing!)
- */
 async function fetchBRouterRail(waypoints: LngLat[]): Promise<RouteFetchResult | null> {
   const lonlats = waypoints.map((p) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`).join('|');
   const url = `https://brouter.de/brouter?lonlats=${encodeURIComponent(
@@ -276,9 +272,6 @@ async function fetchBRouterRail(waypoints: LngLat[]): Promise<RouteFetchResult |
   }
 }
 
-/**
- * 3. OSRM / Mapbox Walking or Driving Router
- */
 async function fetchOsrmOrMapbox(
   waypoints: LngLat[],
   profile: 'driving' | 'walking',
@@ -342,9 +335,6 @@ async function fetchOsrmOrMapbox(
   return null;
 }
 
-/**
- * Fetch candidate public transit options only (for on-demand browsing in inspector).
- */
 export async function fetchTransitCandidateOptions(
   waypoints: LngLat[],
   preference: TransitPreference = 'all'
@@ -353,25 +343,18 @@ export async function fetchTransitCandidateOptions(
   return fetchTransitousLegOptions(waypoints[0], waypoints[1], preference);
 }
 
-/**
- * Unified Multi-Modal Route Fetcher:
- * - 'transit': Global Public Transit (Subway/MTR/Bus/Ferry/Tram via Transitous MOTIS -> BRouter Rail -> OSRM Car)
- * - 'rail': Pure Railway / MTR / Shinkansen / Tram tracks (BRouter Rail -> Transitous Rail-only -> OSRM Car)
- * - 'walking': City Stroll / Pedestrian Footbridges / Trails (OSRM Foot / Mapbox Walking)
- * - 'road': Driving / Highway (Mapbox / OSRM Driving)
- * - 'free-curve': Direct organic Bezier arc (ferries, flights, manual styling)
- */
 export async function fetchMultiModalRoute(
   mode: RouteMode,
   waypoints: LngLat[],
   mapboxToken?: string,
-  transitPreference: TransitPreference = 'all'
+  transitPreference: TransitPreference = 'all',
+  bypassCache = false
 ): Promise<RouteFetchResult> {
   if (waypoints.length < 2) {
     return { coords: waypoints, distanceKm: 0, source: 'fallback' };
   }
 
-  if (mode === 'free-curve') {
+  if (mode === 'free-curve' || mode === 'flight') {
     return {
       coords: waypoints,
       distanceKm: polylineLengthKm(waypoints),
@@ -381,8 +364,10 @@ export async function fetchMultiModalRoute(
 
   const hasMapbox = Boolean(mapboxToken && mapboxToken.trim().startsWith('pk.'));
   const cacheKey = makeCacheKey(mode, waypoints, hasMapbox, transitPreference);
-  const cached = routeCache.get(cacheKey);
-  if (cached) return cached;
+  if (!bypassCache) {
+    const cached = routeCache.get(cacheKey);
+    if (cached) return cached;
+  }
 
   let result: RouteFetchResult | null = null;
 
@@ -430,7 +415,7 @@ export async function fetchMultiModalRoute(
   }
 
   if (!result) {
-    result = {
+    return {
       coords: waypoints,
       distanceKm: polylineLengthKm(waypoints),
       transitOptions: mode === 'transit' ? [] : undefined,
@@ -439,6 +424,9 @@ export async function fetchMultiModalRoute(
     };
   }
 
-  routeCache.set(cacheKey, result);
+  // Only cache clean successful responses so transient errors can always be retried
+  if (result.source !== 'fallback' && !result.error) {
+    routeCache.set(cacheKey, result);
+  }
   return result;
 }

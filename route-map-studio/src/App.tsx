@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type maplibregl from 'maplibre-gl';
+import maplibregl from 'maplibre-gl';
 import { Minimize2 } from 'lucide-react';
 import type {
-  BasemapProvider,
+  CustomThemePreset,
   LngLat,
   MapHudConfig,
   MapNode,
@@ -18,13 +18,42 @@ import type {
 import {
   createBlankProject,
   createHongKongSample,
-  DEFAULT_HUD,
-  DEFAULT_STYLE,
 } from './presets/samples';
-import { fetchMultiModalRoute, fetchTransitCandidateOptions } from './engine/routing';
-import { reverseGeocode } from './engine/geocoding';
+import {
+  clearRouteCache,
+  fetchMultiModalRoute,
+  fetchTransitCandidateOptions,
+} from './engine/routing';
+import { reverseGeocode, searchPlaces } from './engine/geocoding';
 import { sortNodesByDay, sortRoutesByDay } from './engine/distance';
-import { exportHighResPng, exportLayeredSvg, type CropRect } from './engine/exporter';
+import { computeAutoLabelOffsets } from './engine/smoothing';
+import {
+  exportHighResPng,
+  exportLayeredSvg,
+  sanitizeFilename,
+  type CropRect,
+} from './engine/exporter';
+import {
+  inferNodeIcon,
+  mergeProjectData,
+  parseBatchPlaceText,
+  parseExternalTrackFile,
+  parseProjectJsonText,
+  serializeProjectCompact,
+} from './engine/importer';
+import {
+  clearRecoveryDraft,
+  loadCustomThemes,
+  loadPersistedCustomFonts,
+  loadRecoveryDraft,
+  loadSavedBasemapSettings,
+  persistCustomFont,
+  removePersistedCustomFont,
+  saveBasemapSettings,
+  saveCustomThemes,
+  saveRecoveryDraft,
+  type SavedDraftInfo,
+} from './engine/storage';
 import { TopBar } from './components/TopBar';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MapCanvas } from './components/MapCanvas';
@@ -34,10 +63,9 @@ import { CloudBar } from './CloudBar';
 import { useUiTheme } from './theme';
 import { getAuthToken, initialProject, withLinks, undoGraph } from './cloud';
 
-const LEGACY_STORAGE_KEY = 'routemap-studio-v2-project';
+import { ImportModal } from './components/ImportModal';
 const LEFT_DRAWER_KEY = 'routemap.ed-left-open';
 const RIGHT_DRAWER_KEY = 'routemap.ed-right-tab';
-const SETTINGS_STORAGE_KEY = 'routemap-studio-v2-settings';
 
 function readEditorPreference(key: string) {
   try {
@@ -66,40 +94,6 @@ function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function loadSavedBasemapSettings(): {
-  basemapProvider: BasemapProvider;
-  mapboxToken: string;
-} {
-  try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        basemapProvider: parsed?.basemapProvider === 'mapbox' ? 'mapbox' : 'openfreemap',
-        mapboxToken: typeof parsed?.mapboxToken === 'string' ? parsed.mapboxToken : '',
-      };
-    }
-    // Migrate Mapbox settings from v2.1 storage if present
-    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacyRaw) {
-      const legacy = JSON.parse(legacyRaw);
-      if (legacy?.style?.mapboxToken || legacy?.style?.basemapProvider) {
-        return {
-          basemapProvider: legacy.style.basemapProvider === 'mapbox' ? 'mapbox' : 'openfreemap',
-          mapboxToken: typeof legacy.style.mapboxToken === 'string' ? legacy.style.mapboxToken : '',
-        };
-      }
-    }
-  } catch {
-    // ignore corrupt storage
-  }
-  return { basemapProvider: 'openfreemap', mapboxToken: '' };
-}
-
-/**
- * v2.2: Always open directly into a clean blank canvas on startup
- * instead of loading a tutorial sample, while preserving Mapbox settings.
- */
 function loadInitialProject(): ProjectData {
   const blank = createBlankProject();
   const saved = loadSavedBasemapSettings();
@@ -113,10 +107,16 @@ function loadInitialProject(): ProjectData {
   };
 }
 
+interface HistorySnapshot {
+  nodes: MapNode[];
+  routes: RouteEdge[];
+}
+
 export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const session = workspace?.session;
   const shared = session?.doc.shared ?? false;
   const viewer = session?.doc.role === 'viewer';
+  const cloudTileBase = session ? `${location.origin}/api/tiles` : undefined;
   const [initial] = useState<ProjectData>(() => {
     if (!session) return loadInitialProject();
     const base = initialProject(session.doc);
@@ -163,10 +163,21 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
-  const [customFontLoaded, setCustomFontLoaded] = useState<string | null>(null);
+  const [focusedDay, setFocusedDay] = useState<number | null>(null);
+  const [hoveredDay, setHoveredDay] = useState<number | null>(null);
+
+  const [customThemes, setCustomThemes] = useState<CustomThemePreset[]>(() => loadCustomThemes());
+  const [customFonts, setCustomFonts] = useState<string[]>([]);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [pendingDraft, setPendingDraft] = useState<SavedDraftInfo | null>(() =>
+    session ? null : loadRecoveryDraft()
+  );
+  const [isDirty, setIsDirty] = useState(false);
+  const [cropRect, setCropRect] = useState<CropRect>({ x: 0, y: 0, width: 800, height: 800 });
   const [toast, setToast] = useState<string | null>(null);
 
-  const [undoStack, setUndoStack] = useState<Array<{ nodes: MapNode[]; routes: RouteEdge[] }>>([]);
+  const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
 
   const mapRef = useRef<maplibregl.Map | null>(null);
   useLayoutEffect(() => {
@@ -174,31 +185,43 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     return () => window.cancelAnimationFrame(frame);
   }, [leftOpen, activeGroup, zenMode, viewer]);
 
-  const cropRectRef = useRef<CropRect>({ x: 0, y: 0, width: 800, height: 800 });
+  const cropRectRef = useRef<CropRect>(cropRect);
+  cropRectRef.current = cropRect;
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const routesRef = useRef(routes);
   routesRef.current = routes;
   const styleRef = useRef(styleConfig);
   styleRef.current = styleConfig;
+  const undoStackRef = useRef(undoStack);
+  undoStackRef.current = undoStack;
+  const redoStackRef = useRef(redoStack);
+  redoStackRef.current = redoStack;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 2800);
+    }, 3000);
+  }, []);
+
+  // Load persisted custom fonts from IndexedDB on startup
+  useEffect(() => {
+    loadPersistedCustomFonts().then((names) => {
+      if (names.length > 0) setCustomFonts(names);
+    });
   }, []);
 
   const pushUndo = useCallback(() => {
-    if (shared) return;
-    setUndoStack((prev) => [
-      ...prev.slice(-29),
-      {
-        nodes: structuredClone(nodesRef.current),
-        routes: structuredClone(routesRef.current),
-      },
-    ]);
-  }, [shared]);
+    if (shared || viewer) return;
+    const snap: HistorySnapshot = {
+      nodes: structuredClone(nodesRef.current),
+      routes: structuredClone(routesRef.current),
+    };
+    setUndoStack((prev) => [...prev.slice(-24), snap]);
+    setRedoStack([]);
+    setIsDirty(true);
+  }, [shared, viewer]);
 
   const handleUndo = useCallback(() => {
     if (viewer) return;
@@ -221,14 +244,35 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setTitle(next.title);
       return;
     }
-    setUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setNodes(last.nodes);
-      setRoutes(last.routes);
-      return prev.slice(0, -1);
-    });
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return;
+    const prevSnap = stack[stack.length - 1];
+    const currentSnap: HistorySnapshot = {
+      nodes: structuredClone(nodesRef.current),
+      routes: structuredClone(routesRef.current),
+    };
+    setUndoStack(stack.slice(0, -1));
+    setRedoStack((r) => [...r.slice(-24), currentSnap]);
+    setNodes(prevSnap.nodes);
+    setRoutes(prevSnap.routes);
+    setIsDirty(true);
   }, [session, shared, viewer, showToast]);
+
+  const handleRedo = useCallback(() => {
+    if (shared || viewer) return;
+    const stack = redoStackRef.current;
+    if (stack.length === 0) return;
+    const nextSnap = stack[stack.length - 1];
+    const currentSnap: HistorySnapshot = {
+      nodes: structuredClone(nodesRef.current),
+      routes: structuredClone(routesRef.current),
+    };
+    setRedoStack(stack.slice(0, -1));
+    setUndoStack((u) => [...u.slice(-24), currentSnap]);
+    setNodes(nextSnap.nodes);
+    setRoutes(nextSnap.routes);
+    setIsDirty(true);
+  }, [shared, viewer]);
 
   const requests = useRef(new Map<string, number>());
   useLayoutEffect(() => {
@@ -253,6 +297,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setNodes(data.nodes);
       setRoutes(data.routes);
       setUndoStack([]);
+      setRedoStack([]);
       if (!doc.shared) {
         setStyleConfig((prev) => ({ ...data.style, mapboxToken: prev.mapboxToken }));
         setViewport(data.viewport);
@@ -270,26 +315,88 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   // Persist basemap provider & Mapbox token settings
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        SETTINGS_STORAGE_KEY,
-        JSON.stringify({
-          basemapProvider: styleConfig.basemapProvider,
-          mapboxToken: styleConfig.mapboxToken,
-        })
-      );
-    } catch {
-      // ignore storage error
-    }
+    saveBasemapSettings(styleConfig.basemapProvider, styleConfig.mapboxToken);
   }, [styleConfig.basemapProvider, styleConfig.mapboxToken]);
 
-  // Fetch multi-modal geometry for a single route edge
+  // Debounced auto-save recovery draft whenever canvas has content
+  useEffect(() => {
+    if (session || !isDirty) return;
+    const timer = window.setTimeout(() => {
+      saveRecoveryDraft({
+        version: 2,
+        title,
+        viewport,
+        nodes,
+        routes,
+        style: styleConfig,
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [session, isDirty, title, viewport, nodes, routes, styleConfig]);
+
+  // Flush draft synchronously & warn before accidental refresh / close when dirty
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+
+  useEffect(() => {
+    if (session) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!isDirty || (nodesRef.current.length === 0 && routesRef.current.length === 0)) return;
+      saveRecoveryDraft({
+        version: 2,
+        title: titleRef.current,
+        viewport: viewportRef.current,
+        nodes: nodesRef.current,
+        routes: routesRef.current,
+        style: styleRef.current,
+      });
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [session, isDirty]);
+
+  // Crop-aware fitBounds helper (used for single-day focus, import, batch add)
+  const fitNodesInsideCrop = useCallback((targetNodes: MapNode[]) => {
+    const map = mapRef.current;
+    if (!map || targetNodes.length === 0) return;
+    if (targetNodes.length === 1) {
+      map.flyTo({
+        center: [targetNodes[0].lng, targetNodes[0].lat],
+        zoom: Math.max(map.getZoom(), 11),
+        duration: 650,
+      });
+      return;
+    }
+    const bounds = new maplibregl.LngLatBounds();
+    for (const n of targetNodes) bounds.extend([n.lng, n.lat]);
+    const container = map.getContainer();
+    const vw = container.clientWidth || 800;
+    const vh = container.clientHeight || 800;
+    const rect = cropRectRef.current;
+    const innerPad = Math.min(72, Math.round(Math.min(rect.width, rect.height) * 0.14));
+    map.fitBounds(bounds, {
+      padding: {
+        top: Math.max(40, rect.y + innerPad),
+        left: Math.max(40, rect.x + innerPad),
+        right: Math.max(40, vw - (rect.x + rect.width) + innerPad),
+        bottom: Math.max(60, vh - (rect.y + rect.height) + innerPad),
+      },
+      duration: 680,
+    });
+  }, []);
+
+  // Fetch multi-modal geometry for a single route edge with stale-response protection
   const hydrateEdgeRoute = useCallback(
     async (
       edgeId: string,
       overrideMode?: RouteMode,
       customWaypoints?: LngLat[],
-      overrideTransitPreference?: TransitPreference
+      overrideTransitPreference?: TransitPreference,
+      bypassCache = false
     ) => {
       if (session?.readOnly) return;
       const edge = routesRef.current.find((r) => r.id === edgeId);
@@ -317,7 +424,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         mode,
         waypoints,
         styleRef.current.mapboxToken,
-        preference
+        preference,
+        bypassCache
       );
 
       const current = routesRef.current.find((r) => r.id === edgeId);
@@ -361,8 +469,12 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   // Hydrate all routed edges lacking cached geometry (concurrency = 3)
   const hydrateMissingRoutes = useCallback(
     async (targetRoutes?: RouteEdge[], forceAll = false) => {
+      if (forceAll) clearRouteCache();
       const list = (targetRoutes ?? routesRef.current).filter(
-        (r) => r.mode !== 'free-curve' && (forceAll || r.rawCoords.length < 2)
+        (r) =>
+          r.mode !== 'free-curve' &&
+          r.mode !== 'flight' &&
+          (forceAll || r.rawCoords.length < 2)
       );
       if (list.length === 0) return;
 
@@ -371,7 +483,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         while (queue.length > 0) {
           const item = queue.shift();
           if (!item) break;
-          await hydrateEdgeRoute(item.id, item.mode, undefined, item.transitPreference);
+          await hydrateEdgeRoute(item.id, item.mode, undefined, item.transitPreference, forceAll);
         }
       });
       await Promise.all(workers);
@@ -379,6 +491,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     [hydrateEdgeRoute]
   );
 
+  // Keyboard shortcuts + Electron native Edit menu bridge + arrow key label nudging
   useEffect(() => {
     if (shared && session?.doc.role !== 'owner') return;
     const timer = window.setTimeout(() => {
@@ -387,10 +500,14 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     return () => window.clearTimeout(timer);
   }, [hydrateMissingRoutes, shared, session]);
 
-  // Keyboard shortcuts
   useEffect(() => {
+    const onAppUndo = () => handleUndo();
+    const onAppRedo = () => handleRedo();
+    window.addEventListener('app-undo', onAppUndo);
+    window.addEventListener('app-redo', onAppRedo);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (document.querySelector('.cloud-dialog[open]')) return;
+      if (document.querySelector('dialog[open]')) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
         (e.target instanceof HTMLElement && e.target.isContentEditable);
@@ -410,7 +527,13 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !isInput) {
         e.preventDefault();
-        handleUndo();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y' && !isInput) {
+        e.preventDefault();
+        handleRedo();
         return;
       }
       if (e.key === 'Escape') {
@@ -418,7 +541,33 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         setToolMode('select');
         return;
       }
-      if (isInput) return;
+      if (isInput || importModalOpen) return;
+
+      // Arrow keys nudge selected node label by 1px (Shift+Arrow by 5px)
+      if (
+        selectedNodeId &&
+        (e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight')
+      ) {
+        e.preventDefault();
+        const step = e.shiftKey ? 5 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        setNodes((prev) =>
+          prev.map((n) => {
+            if (n.id !== selectedNodeId) return n;
+            const nx = Math.round(n.labelOffset[0] + dx);
+            const ny = Math.round(n.labelOffset[1] + dy);
+            const anchor: 'start' | 'middle' | 'end' =
+              nx > 6 ? 'start' : nx < -6 ? 'end' : 'middle';
+            return { ...n, labelOffset: [nx, ny], labelAnchor: anchor };
+          })
+        );
+        setIsDirty(true);
+        return;
+      }
 
       if (e.key.toLowerCase() === 'v') setToolMode('select');
       else if (e.key.toLowerCase() === 'p') setToolMode('add-node');
@@ -439,13 +588,18 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, pushUndo, selectedNodeId, selectedRouteId, viewer, toggleLeft, toggleZen, zenMode]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('app-undo', onAppUndo);
+      window.removeEventListener('app-redo', onAppRedo);
+    };
+  }, [handleUndo, handleRedo, pushUndo, selectedNodeId, selectedRouteId, importModalOpen, viewer, toggleLeft, toggleZen, zenMode]);
 
-  // Map click add node + automatic reverse geocoding for accurate place naming
+  // Map click add node + automatic reverse geocoding
   const handleMapClickAddNode = useCallback(
     (lng: number, lat: number) => {
       pushUndo();
+      setPendingDraft(null);
       const id = uid('n');
       const fallbackName = `站点 ${nodesRef.current.length + 1}`;
       const newNode: MapNode = {
@@ -454,6 +608,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         lng,
         lat,
         tier: 'minor',
+        day: focusedDay ?? undefined,
         labelOffset: [12, 2],
         labelAnchor: 'start',
       };
@@ -461,26 +616,34 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setSelectedNodeId(id);
       setSelectedRouteId(null);
 
-      // Auto reverse geocode in background
       reverseGeocode(lng, lat).then((detected) => {
         if (!detected) return;
+        const inferredIcon = inferNodeIcon(detected);
         setNodes((prev) =>
-          prev.map((n) => (n.id === id && n.name === fallbackName ? { ...n, name: detected } : n))
+          prev.map((n) =>
+            n.id === id && n.name === fallbackName
+              ? { ...n, name: detected, icon: inferredIcon !== 'dot' ? inferredIcon : n.icon }
+              : n
+          )
         );
       });
     },
-    [pushUndo]
+    [pushUndo, focusedDay]
   );
 
   const handleAddNodeFromSearch = useCallback(
     (result: SearchResult, tier: 'major' | 'minor') => {
       pushUndo();
+      setPendingDraft(null);
+      const inferredIcon = inferNodeIcon(result.name, result.category);
       const newNode: MapNode = {
         id: uid('n'),
         name: result.name,
         lng: result.lng,
         lat: result.lat,
         tier,
+        icon: inferredIcon !== 'dot' ? inferredIcon : undefined,
+        day: focusedDay ?? undefined,
         labelOffset: [tier === 'major' ? 13 : 11, 2],
         labelAnchor: 'start',
       };
@@ -494,45 +657,40 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       });
       showToast(`已标记${tier === 'major' ? '主要' : '次要'}目的地「${result.name}」`);
     },
-    [pushUndo, showToast]
+    [pushUndo, showToast, focusedDay]
+  );
+
+  const rehydrateAffectedEdges = useCallback(
+    (nodeId: string) => {
+      const affected = routesRef.current.filter(
+        (r) => r.mode !== 'free-curve' && r.mode !== 'flight' &&
+          (r.fromId === nodeId || r.toId === nodeId)
+      );
+      if (!affected.length) return;
+      const ids = new Set(affected.map((r) => r.id));
+      setRoutes((prev) => prev.map((r) => ids.has(r.id) ? {
+        ...r,
+        rawCoords: [],
+        distanceKm: undefined,
+        transitSummary: undefined,
+        transitOptions: undefined,
+        selectedTransitOptionId: undefined,
+      } : r));
+      window.setTimeout(() => affected.forEach((r) => void hydrateEdgeRoute(r.id, r.mode)), 0);
+    },
+    [hydrateEdgeRoute]
   );
 
   const handleUpdateNode = useCallback(
-    (id: string, patch: Partial<MapNode>) => {
+    (id: string, patch: Partial<MapNode>, recordUndo = false) => {
+      if (recordUndo) pushUndo();
+      else setIsDirty(true);
       setNodes((prev) => {
         const next = prev.map((n) => (n.id === id ? { ...n, ...patch } : n));
         return 'day' in patch ? sortNodesByDay(next) : next;
       });
-      if ('lat' in patch || 'lng' in patch) {
-        const affected = routesRef.current.filter(
-          (r) => r.mode !== 'free-curve' && (r.fromId === id || r.toId === id)
-        );
-        if (affected.length > 0) {
-          setRoutes((prev) =>
-            prev.map((r) =>
-              r.mode !== 'free-curve' && (r.fromId === id || r.toId === id)
-                ? {
-                    ...r,
-                    rawCoords: [],
-                    distanceKm: undefined,
-                    transitSummary: undefined,
-                    transitOptions: undefined,
-                    selectedTransitOptionId: undefined,
-                  }
-                : r
-            )
-          );
-          window.setTimeout(
-            () =>
-              affected.forEach(
-                (r) => void hydrateEdgeRoute(r.id, r.mode, undefined, r.transitPreference)
-              ),
-            50
-          );
-        }
-      }
     },
-    [hydrateEdgeRoute]
+    [pushUndo]
   );
 
   const handleDeleteNode = useCallback(
@@ -552,45 +710,11 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       if (session) session.dragging = !commit;
       setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, lng, lat } : n)));
       if (commit) {
+        rehydrateAffectedEdges(nodeId);
         session?.endDrag();
-        setRoutes((prev) =>
-          prev.map((r) =>
-            r.mode !== 'free-curve' && (r.fromId === nodeId || r.toId === nodeId)
-              ? {
-                  ...r,
-                  rawCoords: [],
-                  distanceKm: undefined,
-                  transitSummary: undefined,
-                  transitOptions: undefined,
-                  selectedTransitOptionId: undefined,
-                }
-              : r
-          )
-        );
-        const affected = routesRef.current.filter(
-          (r) => r.mode !== 'free-curve' && (r.fromId === nodeId || r.toId === nodeId)
-        );
-        affected.forEach((r) => {
-          const from =
-            r.fromId === nodeId
-              ? { lng, lat }
-              : nodesRef.current.find((n) => n.id === r.fromId);
-          const to =
-            r.toId === nodeId
-              ? { lng, lat }
-              : nodesRef.current.find((n) => n.id === r.toId);
-          if (from && to) {
-            hydrateEdgeRoute(
-              r.id,
-              r.mode,
-              [[from.lng, from.lat], ...r.viaPoints, [to.lng, to.lat]],
-              r.transitPreference
-            );
-          }
-        });
       }
     },
-    [hydrateEdgeRoute, session]
+    [rehydrateAffectedEdges, session]
   );
 
   const handleUpdateNodeLabelOffset = useCallback(
@@ -604,24 +728,55 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     []
   );
 
-  // Route creation & editing
+  // One-click smart label auto-avoidance
+  const handleAutoLayoutLabels = useCallback(() => {
+    const map = mapRef.current;
+    if (!map || nodesRef.current.length === 0) return;
+    pushUndo();
+    const project = (coord: LngLat): [number, number] => {
+      const p = map.project(coord);
+      return [p.x, p.y];
+    };
+    const nextMap = computeAutoLabelOffsets(nodesRef.current, routesRef.current, project);
+    setNodes((prev) =>
+      prev.map((n) => {
+        const computed = nextMap.get(n.id);
+        return computed ? { ...n, ...computed } : n;
+      })
+    );
+    showToast('已根据路线走向与周边站点自动避让全部标签');
+  }, [pushUndo, showToast]);
+
+  // Route creation — now supports round-trip (A->B and B->A) and multi-mode legs between the same pair!
   const createConnection = useCallback(
     (fromId: string, toId: string) => {
       if (fromId === toId || fromId.startsWith('link:') || toId.startsWith('link:')) return;
-      const duplicate = routesRef.current.some(
-        (r) =>
-          (r.fromId === fromId && r.toId === toId) ||
-          (r.fromId === toId && r.toId === fromId)
-      );
-      if (duplicate) {
-        showToast('这两站之间已经存在连线');
-        return;
-      }
-      pushUndo();
-      const id = uid('r');
       const fromNode = nodesRef.current.find((n) => n.id === fromId);
       const toNode = nodesRef.current.find((n) => n.id === toId);
-      const inheritedDay = toNode?.day ?? fromNode?.day;
+      const inheritedDay = focusedDay ?? toNode?.day ?? fromNode?.day;
+
+      // Only block exact same-direction + same-mode + same-day accidental double-click
+      const exactDup = routesRef.current.some(
+        (r) =>
+          r.fromId === fromId &&
+          r.toId === toId &&
+          r.mode === defaultRouteMode &&
+          r.day === inheritedDay
+      );
+      if (exactDup) {
+        showToast('同方向、同交通与同天的连线已存在（可切换交通/天数或连反方向往返）');
+        return;
+      }
+
+      const isReturn = routesRef.current.some(
+        (r) =>
+          (r.fromId === toId && r.toId === fromId) || (r.fromId === fromId && r.toId === toId)
+      );
+
+      pushUndo();
+      setPendingDraft(null);
+      const id = uid('r');
+      const isArc = defaultRouteMode === 'free-curve' || defaultRouteMode === 'flight';
 
       const newEdge: RouteEdge = {
         id,
@@ -632,14 +787,23 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         viaPoints: [],
         rawCoords: [],
         transitPreference: defaultRouteMode === 'transit' ? 'all' : undefined,
-        curveArch: defaultRouteMode === 'free-curve' ? 0.18 : undefined,
-        loading: defaultRouteMode !== 'free-curve',
+        curveArch:
+          defaultRouteMode === 'flight'
+            ? 0.24
+            : defaultRouteMode === 'free-curve'
+              ? 0.18
+              : undefined,
+        loading: !isArc,
       };
       setRoutes((prev) => sortRoutesByDay([...prev, newEdge], false));
       setSelectedRouteId(id);
       setSelectedNodeId(null);
 
-      if (defaultRouteMode !== 'free-curve' && fromNode && toNode) {
+      if (isReturn) {
+        showToast('已添加往返/双线，画布会自动轻微错开避免重叠');
+      }
+
+      if (!isArc && fromNode && toNode) {
         window.setTimeout(() => {
           hydrateEdgeRoute(
             id,
@@ -653,7 +817,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         }, 0);
       }
     },
-    [defaultRouteMode, hydrateEdgeRoute, pushUndo, showToast]
+    [defaultRouteMode, focusedDay, hydrateEdgeRoute, pushUndo, showToast]
   );
 
   const handleNodeClickInConnectMode = useCallback(
@@ -676,9 +840,21 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   );
 
   const handleUpdateRoute = useCallback(
-    (id: string, patch: Partial<RouteEdge>, refetch = false) => {
-      const dayChanged = 'day' in patch;
-      if (dayChanged) pushUndo();
+    (id: string, patch: Partial<RouteEdge>, refetch = false, recordUndo = true) => {
+      const edge = routesRef.current.find((r) => r.id === id);
+      if (!edge) return;
+      if ('day' in patch || 'mode' in patch) {
+        const updated = { ...edge, ...patch };
+        if (routesRef.current.some((r) => r.id !== id && r.fromId === updated.fromId &&
+          r.toId === updated.toId && r.mode === updated.mode && r.day === updated.day)) {
+          showToast('当天已存在相同方向和交通方式的路线');
+          return;
+        }
+      }
+      const shouldRecordUndo = recordUndo && ('day' in patch || 'mode' in patch || 'viaPoints' in patch);
+      if (shouldRecordUndo) pushUndo();
+      else setIsDirty(true);
+
       if (patch.mode || patch.viaPoints) {
         patch = {
           ...patch,
@@ -692,7 +868,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       }
       setRoutes((prev) => {
         const next = prev.map((r) => (r.id === id ? { ...r, ...patch } : r));
-        return dayChanged ? sortRoutesByDay(next, false) : next;
+        return 'day' in patch ? sortRoutesByDay(next, false) : next;
       });
       if (refetch) {
         window.setTimeout(
@@ -701,7 +877,58 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         );
       }
     },
-    [hydrateEdgeRoute, pushUndo]
+    [hydrateEdgeRoute, pushUndo, showToast]
+  );
+
+  const handleReverseRoute = useCallback(
+    (id: string) => {
+      const edge = routesRef.current.find((r) => r.id === id);
+      if (!edge) return;
+      if (routesRef.current.some((r) => r.fromId === edge.toId && r.toId === edge.fromId &&
+        r.mode === edge.mode && r.day === edge.day)) {
+        showToast('当天已存在同交通方式的反向路线');
+        return;
+      }
+      pushUndo();
+      const reversedVia = [...edge.viaPoints].reverse();
+      const reversedCoords = [...edge.rawCoords].reverse();
+      const flippedArch = typeof edge.curveArch === 'number' ? -edge.curveArch : undefined;
+
+      setRoutes((prev) =>
+        prev.map((r) =>
+          r.id === id
+            ? {
+                ...r,
+                fromId: r.toId,
+                toId: r.fromId,
+                viaPoints: reversedVia,
+                rawCoords: reversedCoords,
+                curveArch: flippedArch,
+                transitOptions: undefined,
+                selectedTransitOptionId: undefined,
+              }
+            : r
+        )
+      );
+
+      // Re-route for road/transit so one-way streets & transit directions stay accurate
+      if (edge.mode === 'transit' || edge.mode === 'road') {
+        const newFrom = nodesRef.current.find((n) => n.id === edge.toId);
+        const newTo = nodesRef.current.find((n) => n.id === edge.fromId);
+        if (newFrom && newTo) {
+          window.setTimeout(() => {
+            hydrateEdgeRoute(
+              id,
+              edge.mode,
+              [[newFrom.lng, newFrom.lat], ...reversedVia, [newTo.lng, newTo.lat]],
+              edge.transitPreference
+            );
+          }, 0);
+        }
+      }
+      showToast('已反转该路段起终点方向');
+    },
+    [hydrateEdgeRoute, pushUndo, showToast]
   );
 
   // Fetch / filter public transit candidates for manual selection
@@ -717,11 +944,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       if (autoSelectFirst) {
         pushUndo();
         setRoutes((prev) =>
-          prev.map((r) =>
-            r.id === edgeId ? { ...r, transitPreference: preference } : r
-          )
+          prev.map((r) => (r.id === edgeId ? { ...r, transitPreference: preference } : r))
         );
-        await hydrateEdgeRoute(edgeId, 'transit', undefined, preference);
+        window.setTimeout(() => void hydrateEdgeRoute(edgeId, 'transit', undefined, preference), 0);
         return;
       }
 
@@ -799,7 +1024,6 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     [pushUndo, session, showToast]
   );
 
-  // Manual route reordering (drag-and-drop or up/down arrows)
   const handleMoveRoute = useCallback(
     (fromIndex: number, toIndex: number) => {
       if (viewer) return;
@@ -871,7 +1095,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setSelectedRouteId(routeId);
       setSelectedNodeId(null);
 
-      if (existing.mode !== 'free-curve') {
+      if (existing.mode !== 'free-curve' && existing.mode !== 'flight') {
         const from = nodesRef.current.find((n) => n.id === existing.fromId);
         const to = nodesRef.current.find((n) => n.id === existing.toId);
         if (from && to) {
@@ -896,7 +1120,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       if (!edge) return;
       if (session) session.dragging = !commit;
       const viaPoints = edge.viaPoints.map((point, i) => (i === viaIndex ? lngLat : point));
-      handleUpdateRoute(routeId, { viaPoints }, commit && edge.mode !== 'free-curve');
+      handleUpdateRoute(routeId, { viaPoints }, commit && edge.mode !== 'free-curve' && edge.mode !== 'flight', false);
       if (commit) session?.endDrag();
     },
     [session, handleUpdateRoute]
@@ -925,7 +1149,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         )
       );
 
-      if (existing.mode !== 'free-curve') {
+      if (existing.mode !== 'free-curve' && existing.mode !== 'flight') {
         const from = nodesRef.current.find((n) => n.id === existing.fromId);
         const to = nodesRef.current.find((n) => n.id === existing.toId);
         if (from && to) {
@@ -943,26 +1167,58 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     [hydrateEdgeRoute, pushUndo]
   );
 
-  const applySampleProject = useCallback(
-    (sample: ProjectData, toastMsg: string) => {
+  // Single-day focus toggle + smooth crop-aware zoom
+  const handleToggleFocusDay = useCallback(
+    (day: number | null) => {
+      setFocusedDay(day);
+      const { nodes, routes } = visibleRef.current;
+      if (day === null) {
+        fitNodesInsideCrop(nodes);
+        return;
+      }
+      const linkedIds = new Set<string>();
+      for (const r of routes) {
+        if (r.day === day) {
+          linkedIds.add(r.fromId);
+          linkedIds.add(r.toId);
+        }
+      }
+      const dayNodes = nodes.filter((n) => n.day === day || linkedIds.has(n.id));
+      if (dayNodes.length > 0) {
+        fitNodesInsideCrop(dayNodes);
+      }
+    },
+    [fitNodesInsideCrop]
+  );
+
+  const applyProjectData = useCallback(
+    (proj: ProjectData, toastMsg: string, forceRefetch = false) => {
       pushUndo();
-      setTitle(sample.title);
-      setNodes(sample.nodes);
-      setRoutes(sample.routes);
+      setPendingDraft(null);
+      setFocusedDay(null);
+      setTitle(proj.title);
+      const importedId = (id: string) => id.startsWith('link:') ? `copy:${id.slice(5)}` : id;
+      setNodes(proj.nodes.map((n) => ({ ...n, id: importedId(n.id) })));
+      const importedRoutes = proj.routes.map((r) => ({
+        ...r, id: importedId(r.id), fromId: importedId(r.fromId), toId: importedId(r.toId),
+      }));
+      setRoutes(importedRoutes);
       setStyleConfig((prev) => ({
-        ...sample.style,
+        ...proj.style,
         mapboxToken: prev.mapboxToken,
         basemapProvider: prev.basemapProvider,
       }));
       setSelectedNodeId(null);
       setSelectedRouteId(null);
       setConnectFromId(null);
-      mapRef.current?.flyTo({
-        center: sample.viewport.center,
-        zoom: sample.viewport.zoom,
-        duration: 750,
-      });
-      window.setTimeout(() => hydrateMissingRoutes(sample.routes, true), 150);
+      if (proj.viewport) {
+        mapRef.current?.flyTo({
+          center: proj.viewport.center,
+          zoom: proj.viewport.zoom,
+          duration: 680,
+        });
+      }
+      window.setTimeout(() => hydrateMissingRoutes(importedRoutes, forceRefetch), 150);
       showToast(toastMsg);
     },
     [hydrateMissingRoutes, pushUndo, showToast]
@@ -970,6 +1226,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   const handleClearAll = useCallback(() => {
     pushUndo();
+    if (!session) clearRecoveryDraft();
+    setPendingDraft(null);
+    setFocusedDay(null);
     const blank = createBlankProject();
     setTitle(blank.title);
     setNodes([]);
@@ -986,74 +1245,258 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     setSelectedNodeId(null);
     setSelectedRouteId(null);
     setConnectFromId(null);
-    showToast('已新建空白画布，可用顶部搜索框精准查找地点');
-  }, [pushUndo, showToast]);
+    setIsDirty(false);
+    showToast('已新建空白画布，可用顶部搜索框或「导入」快速建图');
+  }, [session, pushUndo, showToast]);
 
   const handleSaveJson = useCallback(() => {
-    const data: ProjectData = {
+    const compact = serializeProjectCompact({
       version: 2,
       title,
       viewport,
       nodes: visible.nodes,
-      routes: visible.routes.map(
-        ({ loading, error, transitOptions, selectedTransitOptionId, ...rest }) => rest
-      ),
+      routes: visible.routes,
       style: { ...styleConfig, mapboxToken: '' },
-    };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    });
+    const blob = new Blob([JSON.stringify(compact, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${title || 'travel-route'}.json`;
+    a.download = `${sanitizeFilename(title, 'travel-route')}.json`;
     a.click();
-    URL.revokeObjectURL(url);
-    showToast('工程文件已保存 (.json)');
-  }, [visible, showToast, styleConfig, title, viewport]);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setIsDirty(false);
+    if (!session) clearRecoveryDraft();
+    showToast('压缩工程文件已保存 (.json)');
+  }, [visible, showToast, styleConfig, title, viewport, session]);
 
-  const handleLoadJson = useCallback(
+  // Unified Import Modal callbacks
+  const handleOpenProjectFile = useCallback(
     async (file: File) => {
       try {
         const text = await file.text();
-        const parsed = JSON.parse(text) as ProjectData;
-        if (!parsed || !Array.isArray(parsed.nodes)) {
-          showToast('无效的工程文件');
+        const proj = parseProjectJsonText(text, file.name);
+        applyProjectData(proj, `已打开工程「${proj.title}」`, false);
+        setIsDirty(false);
+      } catch {
+        showToast('读取工程文件失败，请确认 .json 格式正确');
+      }
+    },
+    [applyProjectData, showToast]
+  );
+
+  const handleMergeProjectFiles = useCallback(
+    async (
+      files: File[],
+      options: { appendDays: boolean; dedupeNearbyStops: boolean }
+    ) => {
+      try {
+        const parsedList: ProjectData[] = [];
+        for (const f of files) {
+          parsedList.push(parseProjectJsonText(await f.text(), f.name));
+        }
+        pushUndo();
+        setPendingDraft(null);
+        const merged = mergeProjectData(nodesRef.current, routesRef.current, parsedList, options);
+        setNodes(merged.nodes);
+        setRoutes(merged.routes);
+        setFocusedDay(null);
+        window.setTimeout(() => {
+          fitNodesInsideCrop(merged.nodes);
+          hydrateMissingRoutes(merged.routes, false);
+        }, 120);
+        showToast(
+          `已合并 ${files.length} 个工程（新增 ${merged.addedNodes} 站 · ${merged.addedRoutes} 段路线）`
+        );
+      } catch {
+        showToast('合并工程失败，请确认所选文件均为有效 .json');
+      }
+    },
+    [fitNodesInsideCrop, hydrateMissingRoutes, pushUndo, showToast]
+  );
+
+  const handleImportTrackFiles = useCallback(
+    async (files: File[], mode: RouteMode) => {
+      try {
+        const incomingNodes: MapNode[] = [];
+        const incomingRoutes: RouteEdge[] = [];
+        for (const f of files) {
+          const parsed = parseExternalTrackFile(await f.text(), f.name, mode);
+          incomingNodes.push(...parsed.nodes);
+          incomingRoutes.push(...parsed.routes);
+        }
+        if (incomingNodes.length === 0 && incomingRoutes.length === 0) {
+          showToast('未在文件中识别到有效坐标或轨迹');
           return;
         }
         pushUndo();
-        setTitle(parsed.title || file.name.replace(/\.json$/i, ''));
-        // Flattened exports become independent items when imported into a new project.
-        const importedId = (id: string) => (id.startsWith('link:') ? 'copy:' + id.slice(5) : id);
-        setNodes(parsed.nodes.map((n) => ({ ...n, id: importedId(n.id) })));
-        const importedRoutes = (parsed.routes ?? []).map((edge) => ({
-          ...edge,
-          id: importedId(edge.id),
-          fromId: importedId(edge.fromId),
-          toId: importedId(edge.toId),
-          viaPoints: edge.viaPoints ?? [],
-          rawCoords: edge.rawCoords ?? [],
-        }));
-        setRoutes(importedRoutes);
-        setStyleConfig((prev) => ({
-          ...DEFAULT_STYLE,
-          ...parsed.style,
-          hud: { ...DEFAULT_HUD, ...(parsed.style?.hud ?? {}) },
-          mapboxToken: prev.mapboxToken,
-          basemapProvider: prev.basemapProvider,
-        }));
-        if (parsed.viewport) {
-          mapRef.current?.flyTo({
-            center: parsed.viewport.center,
-            zoom: parsed.viewport.zoom,
-            duration: 600,
-          });
-        }
-        window.setTimeout(() => hydrateMissingRoutes(importedRoutes), 150);
-        showToast(`已打开工程「${parsed.title || file.name}」`);
+        setPendingDraft(null);
+        const nextNodes = [...nodesRef.current, ...incomingNodes];
+        const nextRoutes = [...routesRef.current, ...incomingRoutes];
+        setNodes(nextNodes);
+        setRoutes(nextRoutes);
+        window.setTimeout(() => fitNodesInsideCrop(nextNodes), 100);
+        showToast(
+          `已导入轨迹：${incomingNodes.length} 个端点 · ${incomingRoutes.length} 段轨迹`
+        );
       } catch {
-        showToast('读取工程文件失败');
+        showToast('轨迹解析失败，请确认格式为 GPX / KML / GeoJSON');
       }
     },
-    [hydrateMissingRoutes, pushUndo, showToast]
+    [fitNodesInsideCrop, pushUndo, showToast]
+  );
+
+  const handleBatchImportPlaces = useCallback(
+    async (
+      rawText: string,
+      options: { mode: RouteMode; autoConnect: boolean },
+      onProgress: (done: number, total: number, currentName: string) => void
+    ) => {
+      const items = parseBatchPlaceText(rawText);
+      if (items.length === 0) {
+        showToast('未识别到有效地点名称');
+        return;
+      }
+
+      const createdNodes: MapNode[] = [];
+      const failedNames: string[] = [];
+      let bias: LngLat = viewport.center;
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        onProgress(i, items.length, item.name);
+        const matches = await searchPlaces(item.name, {
+          biasCenter: bias,
+          mapboxToken: styleRef.current.mapboxToken,
+        });
+        const best = matches[0];
+        if (!best) {
+          failedNames.push(item.name);
+          continue;
+        }
+        bias = [best.lng, best.lat];
+        const icon = inferNodeIcon(item.name, best.category);
+        createdNodes.push({
+          id: uid('n'),
+          name: item.name,
+          lng: best.lng,
+          lat: best.lat,
+          tier: i === 0 || i === items.length - 1 ? 'major' : 'minor',
+          icon: icon !== 'dot' ? icon : undefined,
+          day: item.day,
+          labelOffset: [12, 2],
+          labelAnchor: 'start',
+        });
+        onProgress(i + 1, items.length, item.name);
+        // Gentle throttle to stay friendly with free Nominatim/Photon APIs
+        if (i < items.length - 1) {
+          await new Promise((r) => window.setTimeout(r, 260));
+        }
+      }
+
+      if (createdNodes.length === 0) {
+        showToast('未能定位到输入地名，请检查名称或尝试中英文标准地名');
+        return;
+      }
+
+      pushUndo();
+      setPendingDraft(null);
+      const isArc = options.mode === 'free-curve' || options.mode === 'flight';
+      const createdRoutes: RouteEdge[] = [];
+      if (options.autoConnect && createdNodes.length >= 2) {
+        for (let i = 0; i < createdNodes.length - 1; i++) {
+          const a = createdNodes[i];
+          const b = createdNodes[i + 1];
+          createdRoutes.push({
+            id: uid('r'),
+            fromId: a.id,
+            toId: b.id,
+            mode: options.mode,
+            day: b.day ?? a.day,
+            viaPoints: [],
+            rawCoords: [],
+            transitPreference: options.mode === 'transit' ? 'all' : undefined,
+            curveArch:
+              options.mode === 'flight'
+                ? 0.24
+                : options.mode === 'free-curve'
+                  ? 0.18
+                  : undefined,
+            loading: !isArc,
+          });
+        }
+      }
+
+      const nextNodes = [...nodesRef.current, ...createdNodes];
+      const nextRoutes = [...routesRef.current, ...createdRoutes];
+      setNodes(nextNodes);
+      setRoutes(nextRoutes);
+
+      window.setTimeout(() => {
+        fitNodesInsideCrop(nextNodes);
+        if (createdRoutes.length > 0) hydrateMissingRoutes(createdRoutes, false);
+      }, 120);
+
+      showToast(
+        failedNames.length > 0
+          ? `已批量添加 ${createdNodes.length} 站（未找到：${failedNames.slice(0, 3).join('、')}）`
+          : `已批量定位 ${createdNodes.length} 站${createdRoutes.length > 0 ? `并规划 ${createdRoutes.length} 段路线` : ''}`
+      );
+    },
+    [fitNodesInsideCrop, hydrateMissingRoutes, pushUndo, showToast, viewport.center]
+  );
+
+  // In-app custom style presets (stored in localStorage, no extra files)
+  const handleSaveCustomTheme = useCallback(
+    (name: string) => {
+      const s = styleRef.current;
+      const preset: CustomThemePreset = {
+        id: uid('theme'),
+        name,
+        createdAt: Date.now(),
+        patch: {
+          routeColor: s.routeColor,
+          routeGlowColor: s.routeGlowColor,
+          routeWidth: s.routeWidth,
+          routeGlowStrength: s.routeGlowStrength,
+          smoothness: s.smoothness,
+          nodeCoreColor: s.nodeCoreColor,
+          nodeGlowColor: s.nodeGlowColor,
+          majorDotRadius: s.majorDotRadius,
+          minorDotRadius: s.minorDotRadius,
+          labelColor: s.labelColor,
+          majorFontSize: s.majorFontSize,
+          minorFontSize: s.minorFontSize,
+          fontFamily: s.fontFamily,
+          basemapLandColor: s.basemapLandColor,
+          basemapWaterColor: s.basemapWaterColor,
+          basemapRoadOpacity: s.basemapRoadOpacity,
+          basemapRailOpacity: s.basemapRailOpacity,
+          basemapBoundaryOpacity: s.basemapBoundaryOpacity,
+          basemapCoastlineOpacity: s.basemapCoastlineOpacity,
+        },
+      };
+      setCustomThemes((prev) => {
+        const next = [...prev, preset];
+        saveCustomThemes(next);
+        return next;
+      });
+      setStyleConfig((prev) => ({ ...prev, themeId: preset.id }));
+      showToast(`已保存应用内风格预设「${name}」`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteCustomTheme = useCallback(
+    (id: string) => {
+      setCustomThemes((prev) => {
+        const next = prev.filter((t) => t.id !== id);
+        saveCustomThemes(next);
+        return next;
+      });
+      showToast('已删除自定义风格预设');
+    },
+    [showToast]
   );
 
   const handleUploadFont = useCallback(
@@ -1061,15 +1504,28 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       try {
         const buf = await file.arrayBuffer();
         const fontName = file.name.replace(/\.(ttf|otf|woff2?)$/i, '');
-        const face = new FontFace(fontName, buf);
+        const face = new FontFace(fontName, buf, { weight: '400 600' });
         await face.load();
         document.fonts.add(face);
-        setCustomFontLoaded(fontName);
+        await persistCustomFont(fontName, buf);
+        setCustomFonts((prev) => (prev.includes(fontName) ? prev : [...prev, fontName]));
         setStyleConfig((prev) => ({ ...prev, fontFamily: fontName }));
-        showToast(`已加载字体「${fontName}」`);
+        showToast(`已加载并保存字体「${fontName}」`);
       } catch {
         showToast('字体文件加载失败，请确认格式为 .ttf/.otf/.woff2');
       }
+    },
+    [showToast]
+  );
+
+  const handleRemoveCustomFont = useCallback(
+    async (name: string) => {
+      await removePersistedCustomFont(name);
+      setCustomFonts((prev) => prev.filter((f) => f !== name));
+      setStyleConfig((prev) =>
+        prev.fontFamily === name ? { ...prev, fontFamily: 'LXGW WenKai' } : prev
+      );
+      showToast(`已移除自定义字体「${name}」`);
     },
     [showToast]
   );
@@ -1087,15 +1543,17 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
           style: styleRef.current,
           crop: cropRectRef.current,
           scale,
-          filename: `${title || 'route-map'}_${scale}x.png`,
+          filename: `${sanitizeFilename(title, 'route-map')}_${scale}x.png`,
+          cloudTileBase,
+          cloudToken: cloudTileBase ? getAuthToken() ?? undefined : undefined,
         });
-        showToast(`已导出 ${scale}x 超清 PNG 成品图`);
+        showToast(`已导出 ${scale}x 真高清 PNG 成品图`);
       } catch (err) {
         console.error(err);
         showToast('PNG 导出失败，请检查控制台日志');
       }
     },
-    [showToast, title]
+    [cloudTileBase, showToast, title]
   );
 
   const handleExportSvg = useCallback(
@@ -1111,15 +1569,17 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
           style: styleRef.current,
           crop: cropRectRef.current,
           includeBasemap,
-          filename: `${title || 'route-map'}_layered.svg`,
+          filename: `${sanitizeFilename(title, 'route-map')}_layered.svg`,
+          cloudTileBase,
+          cloudToken: cloudTileBase ? getAuthToken() ?? undefined : undefined,
         });
-        showToast('已导出分层 SVG，可直接拖入 Figma / Illustrator');
+        showToast('已导出完整分层 SVG（含图例与装饰层）');
       } catch (err) {
         console.error(err);
         showToast('SVG 导出失败，请检查控制台日志');
       }
     },
-    [showToast, title]
+    [cloudTileBase, showToast, title]
   );
 
   const selectNode = useCallback(
@@ -1138,11 +1598,17 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     [showToast]
   );
 
+  const handleChangeStyle = useCallback((patch: Partial<StyleConfig>) => {
+    setStyleConfig((prev) => ({ ...prev, ...patch }));
+    setIsDirty(true);
+  }, []);
+
   const handleChangeHud = useCallback((patch: Partial<MapHudConfig>) => {
     setStyleConfig((prev) => ({
       ...prev,
       hud: { ...prev.hud, ...patch },
     }));
+    setIsDirty(true);
   }, []);
 
   const renderHeader = (status?: React.ReactNode, actions?: React.ReactNode) => zenMode ? (
@@ -1163,18 +1629,21 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       cloudActions={actions}
       shared={shared}
       title={title}
-      onChangeTitle={setTitle}
+      onChangeTitle={(value) => { setTitle(value); setIsDirty(true); }}
       canUndo={shared ? Boolean(session?.history.length) && !session?.dirty : undoStack.length > 0}
       onUndo={handleUndo}
+      canRedo={!shared && redoStack.length > 0}
+      onRedo={handleRedo}
       onLoadSample={() =>
-        applySampleProject(
+        applyProjectData(
           createHongKongSample(),
-          '已载入香港三日示例，正在规划港铁 / 巴士 / 步行路线…'
+          '已载入香港三日示例，正在规划港铁 / 巴士 / 步行路线…',
+          true
         )
       }
       onClearAll={handleClearAll}
       onSaveJson={handleSaveJson}
-      onLoadJson={handleLoadJson}
+      onOpenImportModal={() => setImportModalOpen(true)}
     />
   );
 
@@ -1195,12 +1664,17 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             routes={visible.routes}
             selectedNodeId={selectedNodeId}
             selectedRouteId={selectedRouteId}
+            focusedDay={focusedDay}
+            onHoverDay={setHoveredDay}
+            onToggleFocusDay={handleToggleFocusDay}
             globalSmoothness={styleConfig.smoothness}
             daysOverride={styleConfig.hud.daysOverride}
             colorByDay={styleConfig.hud.colorByDay}
             onSelectNode={selectNode}
             onSelectRoute={selectRoute}
             onUpdateNode={handleUpdateNode}
+            onCommitNodeCoords={rehydrateAffectedEdges}
+            onAutoLayoutLabels={handleAutoLayoutLabels}
             onDeleteNode={handleDeleteNode}
             onFlyToNode={(node) =>
               mapRef.current?.flyTo({
@@ -1215,6 +1689,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
               showToast('请点击另一个站点以完成连线');
             }}
             onUpdateRoute={handleUpdateRoute}
+            onReverseRoute={handleReverseRoute}
             onDeleteRoute={handleDeleteRoute}
             onMoveRoute={handleMoveRoute}
             onSortRoutesByDay={handleSortRoutesByDay}
@@ -1233,6 +1708,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
           styleConfig={styleConfig}
           initialViewport={initial.viewport}
           currentCenter={viewport.center}
+          currentZoom={viewport.zoom}
           toolMode={toolMode}
           setToolMode={(m) => {
             setToolMode(m);
@@ -1243,6 +1719,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
           selectedNodeId={selectedNodeId}
           selectedRouteId={selectedRouteId}
           connectFromId={connectFromId}
+          highlightDay={hoveredDay ?? focusedDay}
           onSelectNode={selectNode}
           onSelectRoute={selectRoute}
           onMapClickAddNode={handleMapClickAddNode}
@@ -1254,6 +1731,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             }))
           }
           onNodeClickInConnectMode={handleNodeClickInConnectMode}
+          onBeforeDrag={pushUndo}
           onUpdateNodePos={handleUpdateNodePos}
           onUpdateNodeLabelOffset={handleUpdateNodeLabelOffset}
           onInsertViaPoint={handleInsertViaPoint}
@@ -1263,10 +1741,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
           onMapReady={(m) => {
             mapRef.current = m;
           }}
-          onCropRectChange={(rect) => {
-            cropRectRef.current = rect;
-          }}
-          cloudTileBase={session ? `${location.origin}/api/tiles` : undefined}
+          onCropRectChange={setCropRect}
+          cloudTileBase={cloudTileBase}
           cloudToken={session ? (getAuthToken() ?? undefined) : undefined}
         />
 
@@ -1276,15 +1752,61 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             activeGroup={activeGroup}
             onChangeGroup={changeInspectorGroup}
             styleConfig={styleConfig}
-            onChangeStyle={(patch) => setStyleConfig((prev) => ({ ...prev, ...patch }))}
+            onChangeStyle={handleChangeStyle}
+            cropRect={cropRect}
+            customThemes={customThemes}
+            onSaveCustomTheme={handleSaveCustomTheme}
+            onDeleteCustomTheme={handleDeleteCustomTheme}
             onChangeHud={handleChangeHud}
             onExportPng={handleExportPng}
             onExportSvg={handleExportSvg}
-            customFontLoaded={customFontLoaded}
+            customFonts={customFonts}
+            onRemoveCustomFont={handleRemoveCustomFont}
             onUploadFont={handleUploadFont}
           />
         )}
       </div>
+
+      {/* Subtle Unsaved Draft Recovery Pill (only on blank canvas if a draft exists) */}
+      {!session && pendingDraft && nodes.length === 0 && routes.length === 0 && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-zinc-950/95 border border-amber-300/45 text-xs text-zinc-200 shadow-2xl backdrop-blur-md">
+          <span className="text-zinc-300">
+            发现未保存草稿「{pendingDraft.project.title}」（{pendingDraft.project.nodes.length} 站）
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const draft = pendingDraft.project;
+              setPendingDraft(null);
+              applyProjectData(draft, `已恢复草稿「${draft.title}」`, false);
+            }}
+            className="px-2.5 py-0.5 rounded-full bg-amber-300/20 hover:bg-amber-300/30 border border-amber-300/50 text-amber-100 font-medium transition"
+          >
+            恢复
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              clearRecoveryDraft();
+              setPendingDraft(null);
+            }}
+            className="text-zinc-500 hover:text-zinc-300 transition"
+          >
+            忽略
+          </button>
+        </div>
+      )}
+
+      {/* Unified Import Modal (Open JSON / Merge JSON / GPX-KML-GeoJSON / Batch Places) */}
+      <ImportModal
+        open={importModalOpen && !shared && !viewer}
+        defaultRouteMode={defaultRouteMode}
+        onClose={() => setImportModalOpen(false)}
+        onOpenProjectFile={handleOpenProjectFile}
+        onMergeProjectFiles={handleMergeProjectFiles}
+        onImportTrackFiles={handleImportTrackFiles}
+        onBatchImportPlaces={handleBatchImportPlaces}
+      />
 
       {toast && !zenMode && (
         <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-md bg-[var(--ui-glass)] border border-[var(--ui-border-strong)] text-xs text-[var(--ui-text)] shadow-[var(--ui-shadow)] backdrop-blur-md pointer-events-none">

@@ -131,6 +131,27 @@ test('accounts, private trips, shared edits, conflict protection and revocation'
     changes: [{ kind: 'routes', id: 'ab', value: { ...afterOrder.data.routes[0], transitPreference: 'bus' } }],
   });
   assert.equal((await request(b, segment)).data.routes[0].transitPreference, 'bus');
+
+  const airport = { ...afterOrder.data.nodes.find(n => n.id === 'a'), icon: 'airport', hideLabel: true };
+  const flight = edge('flight', 'a', 'b', { mode: 'flight', day: 1, rawCoords: [], curveArch: 0.24 });
+  const returnFlight = { ...flight, id: 'return', fromId: 'b', toId: 'a' };
+  const nextDay = { ...flight, id: 'next-day', day: 2 };
+  const planned = await request(b, save, {
+    base: 7,
+    changes: [
+      { kind: 'nodes', id: airport.id, value: airport },
+      ...[flight, returnFlight, nextDay].map(value => ({ kind: 'routes', id: value.id, value })),
+    ],
+  });
+  const linked = (await request(a, path)).links[0].data;
+  assert.deepEqual(linked.nodes.find(n => n.id === airport.id), airport);
+  assert.deepEqual(linked.routes.filter(r => r.mode === 'flight'), [flight, returnFlight, nextDay]);
+  const duplicate = { ...flight, id: 'duplicate' };
+  await request(a, save, {
+    base: planned.revision,
+    changes: [{ kind: 'routes', id: duplicate.id, value: duplicate }],
+  }, 409);
+
   await request(a, members, { username: bob.username, role: null });
   await request(b, segment, undefined, 404);
   await request(b, save, change(0, '越权', 4), 404);
