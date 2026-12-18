@@ -4,6 +4,7 @@ import { api, ApiError, EditorSession, setToken, token, type CloudDoc, type Libr
 import { createBlankProject, createHongKongSample } from './presets/samples';
 import CoverShowcase from './components/CoverShowcase';
 import Dashboard from './components/Dashboard';
+import { withProjectPreviews } from './components/projectTree';
 import { useUiTheme } from './theme';
 import './workspace.css';
 
@@ -11,11 +12,20 @@ function problem(error: unknown) {
   return error instanceof Error ? error.message : '请求失败，请重试';
 }
 
+type HistoryEntry = { id: string; title: string };
+const dirtyNotice = '存在未保存的本地修改，已留在当前页面；可在文件菜单「导出 JSON」备份。';
+function confirmDiscard(action = '离开') {
+  return window.confirm(`当前有未保存的本地修改，可在文件菜单「导出 JSON」备份。确定放弃这些修改并${action}吗？`);
+}
+
 export type WorkspaceProps = {
   session: EditorSession;
   library: Library;
   online: boolean;
   open: (id?: string) => Promise<void>;
+  refreshList: () => Promise<void>;
+  backTitle?: string;
+  goBack?: () => Promise<void>;
 };
 
 export default function Workspace() {
@@ -30,12 +40,17 @@ export default function Workspace() {
   const [busy, setBusy] = useState(false);
   const [, redraw] = useState(0);
   const listVersion = useRef(0);
+  const [backTitle, setBackTitle] = useState<string>();
+  const historyRef = useRef<HistoryEntry[]>([]);
+  const openRef = useRef<(id?: string, fromBack?: boolean) => Promise<void>>();
 
   const refreshList = useCallback(async () => {
     const version = ++listVersion.current;
     try {
       const result = await api<Library>('/projects');
-      if (listVersion.current === version) setLibrary(result);
+      if (listVersion.current === version) {
+        setLibrary({ ...result, projects: withProjectPreviews(result.projects) });
+      }
     } catch (err) {
       if (listVersion.current === version) setError(problem(err));
     }
@@ -45,6 +60,8 @@ export default function Workspace() {
     active.current?.dispose();
     active.current = undefined;
     setSession(undefined);
+    historyRef.current = [];
+    setBackTitle(undefined);
   }, []);
 
   const signOut = useCallback(() => {
@@ -101,18 +118,38 @@ export default function Workspace() {
     };
   }, [loggedIn, refreshList, signOut]);
 
-  async function open(id?: string) {
+  async function open(id?: string, fromBack = false) {
     setError('');
     const current = active.current;
+    const fromId = current?.doc.id;
     const attempt = ++navVersion.current;
     setBusy(true);
     try {
-      if (current && !(await current.flush())) return;
+      let discard = false;
+      if (current) {
+        const saved = await current.flush();
+        if (!saved && current.dirty) {
+          if (!confirmDiscard()) {
+            setError(dirtyNotice);
+            return;
+          }
+          discard = true;
+        }
+      }
       if (attempt !== navVersion.current) return;
       if (id) {
-        const doc = await api<CloudDoc>('/projects/' + id);
+        const doc = await api<CloudDoc>('/projects/' + encodeURIComponent(id));
         if (!token() || attempt !== navVersion.current) return;
-        if (current?.dirty && !(await current.flush())) return;
+        if (current?.dirty && !discard) {
+          const saved = await current.flush();
+          if (!saved) {
+            if (!confirmDiscard()) {
+              setError(dirtyNotice);
+              return;
+            }
+            discard = true;
+          }
+        }
         if (!token() || attempt !== navVersion.current) return;
         const editor = new EditorSession(doc);
         editor.onChange = () => redraw(n => n + 1);
@@ -125,6 +162,15 @@ export default function Workspace() {
         active.current?.dispose();
         active.current = editor;
         setSession(editor);
+        if (fromBack) {
+          if (historyRef.current.at(-1)?.id === id) historyRef.current.pop();
+        } else if (fromId && fromId !== id) {
+          const title = current?.doc.data.title ||
+            library.projects.find(project => project.id === fromId)?.title || '来源项目';
+          historyRef.current.push({ id: fromId, title });
+          if (historyRef.current.length > 50) historyRef.current.shift();
+        }
+        setBackTitle(historyRef.current.at(-1)?.title);
         void editor.refresh();
       } else {
         closeEditor();
@@ -136,6 +182,13 @@ export default function Workspace() {
       if (attempt === navVersion.current) setBusy(false);
     }
   }
+  openRef.current = open;
+  const goBack = useCallback(async () => {
+    const prev = historyRef.current.at(-1);
+    if (!prev) return;
+    setError('');
+    await openRef.current?.(prev.id, true);
+  }, []);
 
   async function create(kind: 'blank' | 'hk') {
     setError('');
@@ -161,6 +214,15 @@ export default function Workspace() {
   async function logout() {
     setBusy(true);
     try {
+      const current = active.current;
+      if (current) {
+        const saved = await current.flush();
+        if (!saved && current.dirty &&
+          !confirmDiscard('退出登录')) {
+          setError(dirtyNotice);
+          return;
+        }
+      }
       await api('/logout', {});
       signOut();
     } catch (err) {
@@ -172,7 +234,7 @@ export default function Workspace() {
 
   if (!loggedIn) return <CoverShowcase onAuthenticated={() => setLoggedIn(true)} />;
   if (session) return <>
-    <App key={session.doc.id} workspace={{ session, library, online, open }} />
+    <App key={session.doc.id} workspace={{ session, library, online, open, refreshList, backTitle, goBack }} />
     {error && <button type="button" role="alert"
       className="fixed inset-x-[5%] bottom-[5%] z-[100] rounded-md border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 text-[var(--ui-danger)]"
       onClick={() => setError('')}>{error} ×</button>}

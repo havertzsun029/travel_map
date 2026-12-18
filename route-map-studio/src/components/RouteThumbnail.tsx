@@ -4,20 +4,14 @@ import { THEME_PRESETS } from '../presets/mapStyle';
 
 type Coordinate = [number, number];
 
-export default function RouteThumbnail({ preview, themeId, title }: {
-  preview?: ProjectPreview;
-  themeId?: string;
-  title?: string;
-}) {
-  const id = useId();
+export function layoutPreview(preview: ProjectPreview | undefined, themeId: string | undefined,
+  width: number, height: number, coverage = 0.64) {
   const style = (THEME_PRESETS.find(preset => preset.id === themeId) ?? THEME_PRESETS[0]).patch;
   const nodes = (preview?.nodes ?? []).filter(node => Number.isFinite(node.lng) && Number.isFinite(node.lat));
   const routes = (preview?.routes ?? []).map(route =>
     route.filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat)),
   ).filter(route => route.length > 0);
   const origin = nodes[0]?.lng ?? routes[0]?.[0][0] ?? 0;
-  const width = 320;
-  const height = 200;
   const coordinates: Coordinate[] = [...nodes.map(({ lng, lat }): Coordinate => [lng, lat]), ...routes.flat()];
   const latitude = coordinates.reduce((sum, [, lat]) => sum + lat, 0) / (coordinates.length || 1);
   const longitudeScale = Math.max(0.01, Math.cos(latitude * Math.PI / 180));
@@ -31,12 +25,23 @@ export default function RouteThumbnail({ preview, themeId, title }: {
   const right = Math.max(...xs);
   const top = Math.min(...ys);
   const bottom = Math.max(...ys);
-  const scale = 0.64 / Math.max((right - left) / width, (bottom - top) / height, 0.000001);
+  const scale = coverage / Math.max((right - left) / width, (bottom - top) / height, 0.000001);
   const fit = (coordinate: Coordinate): Coordinate => {
     const [x, y] = project(coordinate);
     return [width / 2 + (x - (left + right) / 2) * scale, height / 2 + (y - (top + bottom) / 2) * scale];
   };
 
+  return { style, nodes, routes, fit, empty: !points.length };
+}
+
+export default function RouteThumbnail({ preview, themeId, title }: {
+  preview?: ProjectPreview;
+  themeId?: string;
+  title?: string;
+}) {
+  const id = useId();
+  const width = 320, height = 200;
+  const { style, nodes, routes, fit, empty } = layoutPreview(preview, themeId, width, height);
   return <svg viewBox="0 0 320 200" role="img" aria-label={title ? `${title} · 路线预览` : '路线预览'}
     className="block aspect-[16/10] w-full">
     <defs>
@@ -50,7 +55,7 @@ export default function RouteThumbnail({ preview, themeId, title }: {
     </defs>
     <rect width={width} height={height} fill={style.basemapLandColor} />
     <rect width={width} height={height} fill={`url(#${id}-grid)`} />
-    {points.length === 0 && <text x="160" y="104" textAnchor="middle" fontSize="12"
+    {empty && <text x="160" y="104" textAnchor="middle" fontSize="12"
       letterSpacing="2" fill={style.labelColor} opacity=".72">空白画布</text>}
     {routes.map((route, index) => {
       const path = route.map(point => fit(point).join(',')).join(' ');

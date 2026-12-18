@@ -27,6 +27,7 @@ import {
   formatEditorialCoords,
   getEdgeDistanceKm,
 } from './distance';
+import { computeHiddenOverlayLabelIds } from './overlayLabels';
 
 export interface CropRect {
   x: number;
@@ -604,6 +605,12 @@ export async function exportHighResPng(params: {
     const p = map.project(coord);
     return [p.x, p.y];
   };
+  const hiddenOverlayLabelIds = computeHiddenOverlayLabelIds({
+    nodes,
+    project,
+    majorFontSize: style.majorFontSize,
+    minorFontSize: style.minorFontSize,
+  });
 
   const builtEntries: Array<{
     edge: RouteEdge;
@@ -733,7 +740,7 @@ export async function exportHighResPng(params: {
 
   // 4. Typography labels
   for (const node of sortedNodes) {
-    if (node.hideLabel) continue;
+    if (node.hideLabel || hiddenOverlayLabelIds.has(node.id)) continue;
     const [x, y] = project([node.lng, node.lat]);
     const isMajor = node.tier === 'major';
     const fontSize = isMajor ? style.majorFontSize : style.minorFontSize;
@@ -835,9 +842,19 @@ export async function exportLayeredSvg(params: {
 
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const parallelOffsets = computeRouteParallelOffsets(routes);
-  const projectCropped = (coord: [number, number]): Point2D => {
+  const projectScreen = (coord: [number, number]): Point2D => {
     const p = map.project(coord);
-    return [p.x - crop.x, p.y - crop.y];
+    return [p.x, p.y];
+  };
+  const hiddenOverlayLabelIds = computeHiddenOverlayLabelIds({
+    nodes,
+    project: projectScreen,
+    majorFontSize: style.majorFontSize,
+    minorFontSize: style.minorFontSize,
+  });
+  const projectCropped = (coord: [number, number]): Point2D => {
+    const p = projectScreen(coord);
+    return [p[0] - crop.x, p[1] - crop.y];
   };
 
   const builtRoutes: Array<{
@@ -914,7 +931,7 @@ export async function exportLayeredSvg(params: {
   };
 
   const renderLabelSvg = (n: MapNode) => {
-    if (n.hideLabel) return '';
+    if (n.hideLabel || hiddenOverlayLabelIds.has(n.id)) return '';
     const [x, y] = projectCropped([n.lng, n.lat]);
     const isMajor = n.tier === 'major';
     const fontSize = isMajor ? style.majorFontSize : style.minorFontSize;

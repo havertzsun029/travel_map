@@ -50,6 +50,7 @@ import {
   type RouteArrowSample,
 } from '../engine/smoothing';
 import { computeCropRect, type CropRect } from '../engine/exporter';
+import { computeHiddenOverlayLabelIds } from '../engine/overlayLabels';
 import {
   computeScaleBar,
   computeTripStats,
@@ -305,6 +306,17 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     }
     return m;
   }, [nodes, project]);
+
+  const hiddenOverlayLabelIds = useMemo(
+    () =>
+      computeHiddenOverlayLabelIds({
+        nodes,
+        project: (coord) => project(coord),
+        majorFontSize: styleConfig.majorFontSize,
+        minorFontSize: styleConfig.minorFontSize,
+      }),
+    [nodes, project, styleConfig.majorFontSize, styleConfig.minorFontSize]
+  );
 
   const parallelOffsets = useMemo(() => computeRouteParallelOffsets(routes), [routes]);
 
@@ -748,6 +760,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             const isSelected = edge.id === selectedRouteId;
             const isHovered = edge.id === hoveredRouteId;
             const dimmed = highlightDay !== null && edge.day !== highlightDay;
+            const isLink = edge.id.startsWith('link:');
             return (
               <g key={edge.id}>
                 {(isSelected || isHovered) && (
@@ -777,7 +790,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                     onSelectRoute(edge.id);
                     onSelectNode(null);
                   }}
-                  onDoubleClick={(e) => handleRouteDoubleClick(e, edge, from, to)}
+                  onDoubleClick={(e) => {
+                    if (isLink) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      return;
+                    }
+                    handleRouteDoubleClick(e, edge, from, to);
+                  }}
                 />
               </g>
             );
@@ -868,7 +888,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         {/* 5. Draggable Via-Point Handles */}
         {selectedRouteId &&
           builtRoutes
-            .filter((r) => r.edge.id === selectedRouteId)
+            .filter((r) => r.edge.id === selectedRouteId && !r.edge.id.startsWith('link:'))
             .map(({ edge }) =>
               edge.viaPoints.map((vp, idx) => {
                 const [vx, vy] = project(vp);
@@ -911,6 +931,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             const pos = nodePositions.get(node.id);
             if (!pos) return null;
             const [x, y] = pos;
+            const isLink = node.id.startsWith('link:');
             const isMajor = node.tier === 'major';
             const r = isMajor ? styleConfig.majorDotRadius : styleConfig.minorDotRadius;
             const kind = node.icon ?? 'dot';
@@ -932,12 +953,19 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 transform={`translate(${x}, ${y})`}
                 opacity={dimmed ? 0.2 : 1}
                 className={`pointer-events-auto ${
-                  toolMode === 'connect' ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
+                  isLink || toolMode === 'connect'
+                    ? 'cursor-pointer'
+                    : 'cursor-grab active:cursor-grabbing'
                 }`}
                 onMouseEnter={() => setHoveredNodeId(node.id)}
                 onMouseLeave={() => setHoveredNodeId(null)}
                 onPointerDown={(e) => {
                   e.stopPropagation();
+                  if (isLink) {
+                    onSelectNode(node.id);
+                    onSelectRoute(null);
+                    return;
+                  }
                   if (toolMode === 'connect') {
                     onNodeClickInConnectMode(node.id);
                     return;
@@ -1086,10 +1114,11 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         {/* 7. Draggable Typography Labels */}
         <g>
           {sortedNodes.map((node) => {
-            if (node.hideLabel) return null;
+            if (node.hideLabel || hiddenOverlayLabelIds.has(node.id)) return null;
             const pos = nodePositions.get(node.id);
             if (!pos) return null;
             const [x, y] = pos;
+            const isLink = node.id.startsWith('link:');
             const isMajor = node.tier === 'major';
             const fontSize = isMajor ? styleConfig.majorFontSize : styleConfig.minorFontSize;
             const lx = x + node.labelOffset[0];
@@ -1112,12 +1141,19 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 strokeWidth={isMajor ? 4 : 3.2}
                 strokeLinejoin="round"
                 opacity={dimmed ? 0.18 : 1}
-                className="pointer-events-auto cursor-move select-none"
+                className={`pointer-events-auto select-none ${
+                  isLink ? 'cursor-pointer' : 'cursor-move'
+                }`}
                 style={{
                   filter: isSelected ? 'drop-shadow(0 0 6px rgba(56,189,248,0.55))' : undefined,
                 }}
                 onPointerDown={(e) => {
                   e.stopPropagation();
+                  if (isLink) {
+                    onSelectNode(node.id);
+                    onSelectRoute(null);
+                    return;
+                  }
                   if (toolMode === 'connect') {
                     onNodeClickInConnectMode(node.id);
                     return;

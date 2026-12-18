@@ -26,23 +26,33 @@ const route = z.object({
 });
 const title = z.string().max(256);
 const graph = z.object({ title, nodes: z.array(node).max(2000), routes: z.array(route).max(3000) });
+const viewport = z.object({ center: coords, zoom: z.number() });
+const style = z.object({
+  themeId: z.string(), fontFamily: z.string(), hud: z.object({}).passthrough(),
+  basemapProvider: z.enum(['openfreemap','mapbox']), mapboxToken: z.literal('').default(''),
+}).passthrough();
 export const project = graph.extend({
   version: z.literal(2),
-  viewport: z.object({ center: coords, zoom: z.number() }),
-  style: z.object({
-    themeId: z.string(), fontFamily: z.string(), hud: z.object({}).passthrough(),
-    basemapProvider: z.enum(['openfreemap','mapbox']), mapboxToken: z.literal('').default(''),
-  }).passthrough(),
+  viewport,
+  style,
 });
+const changes = z.array(z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('nodes'), id, value: node.nullable() }),
+  z.object({ kind: z.literal('routes'), id, value: route.nullable() }),
+  z.object({ kind: z.literal('title'), id: z.literal('title'), value: title }),
+  z.object({ kind: z.literal('order'), target: z.enum(['nodes', 'routes']), ids: z.array(id).max(1000) }),
+])).max(5001);
 export const edits = z.object({
   base: z.int().positive(),
-  changes: z.array(z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('nodes'), id, value: node.nullable() }),
-    z.object({ kind: z.literal('routes'), id, value: route.nullable() }),
-    z.object({ kind: z.literal('title'), id: z.literal('title'), value: title }),
-    z.object({ kind: z.literal('order'), target: z.enum(['nodes', 'routes']), ids: z.array(id).max(1000) }),
-  ])).min(1).max(5001),
+  changes: changes.min(1),
 });
+const projectPatchSchema = z.object({
+  base: z.int().positive(),
+  changes: changes,
+  style: style.optional(),
+  viewport: viewport.optional(),
+});
+export const projectBaselineClock = 'project/baseline';
 
 export function validateGraph(data) {
   const nodes = new Set(data.nodes.map(n => n.id));
@@ -60,11 +70,7 @@ export function validateGraph(data) {
   return data;
 }
 
-export function applyEdits(doc, input) {
-  const { base, changes } = edits.parse(input);
-  const clocks = { ...doc.clocks };
-  const next = structuredClone(doc.data);
-  requireThat(base <= doc.revision, 409, '版本不匹配');
+function applyChanges(doc, base, changes, clocks, next) {
   for (const change of changes) {
     if (change.kind === 'order') {
       const key = 'order/' + change.target;
@@ -97,6 +103,9 @@ export function applyEdits(doc, input) {
       else list[index] = value;
     }
   }
+}
+
+function reconcileMovedNodes(doc, base, clocks, next) {
   // A cached path depends on both endpoints as well as its own waypoints.
   const moved = new Set();
   const before = new Map(doc.data.nodes.map(n => [n.id, n]));
@@ -118,7 +127,43 @@ export function applyEdits(doc, input) {
     }
   }
   for (const id of moved) clocks['position/' + id] = doc.revision + 1;
+}
+
+export function applyEdits(doc, input) {
+  const { base, changes } = edits.parse(input);
+  const clocks = { ...doc.clocks };
+  const next = structuredClone(doc.data);
+  requireThat(base <= doc.revision, 409, '版本不匹配');
+  requireThat((clocks[projectBaselineClock] ?? 1) <= base, 409, '项目已被整体保存，请刷新后重试');
+  applyChanges(doc, base, changes, clocks, next);
+  reconcileMovedNodes(doc, base, clocks, next);
   return { data: validateGraph(graph.parse(next)), clocks };
+}
+
+export function applyProjectPatch(doc, input) {
+  const parsed = projectPatchSchema.parse(input);
+  const { base, changes } = parsed;
+  requireThat(base <= doc.revision, 409, '版本不匹配');
+  const clocks = { ...doc.clocks };
+  requireThat((clocks[projectBaselineClock] ?? 1) <= base, 409, '项目已被整体保存，请刷新后重试');
+  requireThat(changes.length > 0 || parsed.style !== undefined || parsed.viewport !== undefined,
+    400, '没有要保存的改动');
+  const next = structuredClone(doc.data);
+  applyChanges(doc, base, changes, clocks, next);
+  if (parsed.style !== undefined) {
+    const key = 'style/style';
+    requireThat((clocks[key] ?? 1) <= base, 409, '样式刚被其他人修改');
+    clocks[key] = doc.revision + 1;
+    next.style = parsed.style;
+  }
+  if (parsed.viewport !== undefined) {
+    const key = 'viewport/viewport';
+    requireThat((clocks[key] ?? 1) <= base, 409, '视口刚被其他人修改');
+    clocks[key] = doc.revision + 1;
+    next.viewport = parsed.viewport;
+  }
+  reconcileMovedNodes(doc, base, clocks, next);
+  return { data: validateGraph(project.parse(next)), clocks };
 }
 
 export function extractSegment(data, input) {

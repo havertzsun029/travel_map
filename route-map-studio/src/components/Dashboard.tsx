@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { HardDrive, LogOut, Map, Menu, Moon, MoreHorizontal, Plus, Search, Share2, Shield, Sun, Users, X } from 'lucide-react';
+import {
+  ChevronDown, ChevronRight, HardDrive, Link2, Lock, LogOut, Map as MapIcon, Menu, Moon, MoreHorizontal,
+  Pencil, Plus, Search, Share2, Shield, Sun, Trash2, Users, X,
+} from 'lucide-react';
 import {
   deleteProject, fetchAdminUsers, fetchFriends, formatBytes, removeFriend, renameProject, requestFriend,
   respondFriend, updateAdminSettings, updateUserQuota, updateUserRole,
@@ -7,6 +10,8 @@ import {
 } from '../cloud';
 import { useUiTheme } from '../theme';
 import RouteThumbnail from './RouteThumbnail';
+import { ancestorPath, buildProjectTree, titleOf, type ProjectCompare } from './projectTree';
+import './project-ui.css';
 
 interface DashboardProps {
   library: Library;
@@ -31,12 +36,11 @@ const input = 'min-h-8 min-w-0 rounded-md border border-[var(--ui-border-strong)
 const muted = 'text-[var(--ui-text-muted)]';
 const danger = 'text-[var(--ui-danger)]';
 const divider = 'border-[var(--ui-border)]';
-const titleOf = (project: Summary) => project.title || '未命名行程';
 const problem = (error: unknown) => error instanceof Error ? error.message : '请求失败，请重试';
 const ratio = (used: number, quota: number) => quota > 0 ? Math.max(0, used / quota) : 0;
 const date = (value: string) => Number.isFinite(Date.parse(value)) ? dateFormat.format(new Date(value)) : '—';
 
-type View = 'personal' | 'shared' | 'friends' | 'admin';
+type View = 'owned' | 'shared' | 'legacy' | 'friends' | 'admin';
 type Sort = 'recent' | 'size' | 'name';
 type ProjectAction = { kind: 'rename' | 'delete'; project: Summary };
 
@@ -80,10 +84,56 @@ function Dialog({ title, children, onClose, busy, wide }: {
   </dialog>;
 }
 
-function ProjectCard({ project, disabled, open, edit }: {
-  project: Summary; disabled: boolean; open: () => void; edit: (kind: ProjectAction['kind']) => void;
+function ChildRow({ project, childrenMap, disabled, openProject, edit }: {
+  project: Summary;
+  childrenMap: Map<string, Summary[]>;
+  disabled: boolean;
+  openProject: (id: string) => void;
+  edit: (kind: ProjectAction['kind'], project: Summary) => void;
+}) {
+  const [childrenOpen, setChildrenOpen] = useState(false);
+  const children = childrenMap.get(project.id) ?? [];
+  const title = titleOf(project);
+  return <li>
+    <div className="project-card-tree-row">
+      {children.length > 0 ? <button type="button" className="project-card-tree-toggle" disabled={disabled}
+        aria-label={`${childrenOpen ? '折叠' : '展开'} ${title} 的子项目`} aria-expanded={childrenOpen}
+        onClick={() => setChildrenOpen(value => !value)}>
+        {childrenOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+      </button> : <span className="project-card-tree-toggle" aria-hidden="true" />}
+      <button type="button" className="project-card-tree-main" disabled={disabled} title={title}
+        onClick={() => openProject(project.id)}>
+        <span className="project-card-tree-title">{title}</span>
+        {project.role === 'viewer' && <Lock size={11} className="project-tree-lock" aria-label="只读" />}
+      </button>
+      {project.role === 'owner' && <>
+        <button type="button" className="project-card-tree-action" disabled={disabled}
+          title="重命名" aria-label={`重命名 ${title}`} onClick={() => edit('rename', project)}>
+          <Pencil size={12} />
+        </button>
+        <button type="button" className="project-card-tree-action" disabled={disabled}
+          title="删除行程" aria-label={`删除 ${title}`} onClick={() => edit('delete', project)}>
+          <Trash2 size={12} />
+        </button>
+      </>}
+    </div>
+    {childrenOpen && children.length > 0 && <ul className="project-card-tree-children">
+      {children.map(child => <ChildRow key={child.id} project={child} childrenMap={childrenMap}
+        disabled={disabled} openProject={openProject} edit={edit} />)}
+    </ul>}
+  </li>;
+}
+
+function ProjectCard({ project, disabled, openProject, edit, childrenMap, path }: {
+  project: Summary;
+  disabled: boolean;
+  openProject: (id: string) => void;
+  edit: (kind: ProjectAction['kind'], project: Summary) => void;
+  childrenMap: Map<string, Summary[]>;
+  path?: string;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [childrenOpen, setChildrenOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menuOpen) return;
@@ -94,22 +144,31 @@ function ProjectCard({ project, disabled, open, edit }: {
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [menuOpen]);
   const title = titleOf(project);
+  const children = childrenMap.get(project.id) ?? [];
+  const badge = project.shared
+    ? (project.role === 'viewer' ? '只读' : '协作')
+    : project.role === 'owner'
+      ? (project.collaborative ? '协作' : null)
+      : (project.role === 'viewer' ? '只读' : '可编辑');
+  const inheritedTitle = !project.shared && project.role !== 'owner' && project.inheritedRole
+    ? `继承权限：${project.inheritedRole === 'viewer' ? '只读' : '可编辑'}`
+    : undefined;
   return <article className="relative isolate min-w-0 overflow-hidden rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface)] transition-colors hover:border-[var(--ui-border-strong)]">
     <button type="button" className="block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ui-primary)]"
-      aria-label={`打开编辑器 · ${title}`} disabled={disabled} onClick={() => { setMenuOpen(false); open(); }}>
+      aria-label={`打开编辑器 · ${title}`} disabled={disabled} onClick={() => { setMenuOpen(false); openProject(project.id); }}>
       <RouteThumbnail preview={project.preview} themeId={project.theme_id} title={title} />
       <div className="grid gap-1 p-3.5">
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-sm font-medium" title={title}>{title}</span>
-          {project.shared && <span className="shrink-0 rounded-md bg-[var(--ui-surface-2)] px-1.5 py-0.5 text-[11px]">
-            {project.role === 'viewer' ? '只读' : '协作'}
-          </span>}
+          {badge && <span className="shrink-0 rounded-md bg-[var(--ui-surface-2)] px-1.5 py-0.5 text-[11px]"
+            title={inheritedTitle}>{badge}</span>}
         </div>
+        {path && <span className={`truncate text-[11px] ${muted}`} title={path}>{path}</span>}
         <div className={`flex flex-wrap justify-between gap-x-2 text-xs tabular-nums ${muted}`}>
           <span>{project.days ?? 0} 天 · {project.node_count ?? 0} 站 · {project.count} 段</span>
           <time dateTime={project.updated_at} className="ml-auto">{date(project.updated_at)}</time>
         </div>
-        {project.shared && <span className={`truncate text-xs ${muted}`}>@{project.creator}</span>}
+        {(project.shared || project.role !== 'owner') && <span className={`truncate text-xs ${muted}`}>@{project.creator}</span>}
       </div>
     </button>
     <span className="pointer-events-none absolute left-2 top-2 rounded-full border border-[var(--ui-border)] bg-[var(--ui-glass)] px-2 py-1 text-[11px] tabular-nums">
@@ -129,13 +188,24 @@ function ProjectCard({ project, disabled, open, edit }: {
         <MoreHorizontal size={17} />
       </button>
       {menuOpen && <div className="absolute right-0 top-full mt-1 grid w-32 rounded-md border border-[var(--ui-border-strong)] bg-[var(--ui-surface)] p-1 text-xs shadow-[var(--ui-shadow)]">
-        <button className="studio-button justify-start" onClick={() => { setMenuOpen(false); open(); }}>打开编辑器</button>
+        <button className="studio-button justify-start" onClick={() => { setMenuOpen(false); openProject(project.id); }}>打开编辑器</button>
         {project.role === 'owner' && <>
-          <button className="studio-button justify-start" onClick={() => { setMenuOpen(false); edit('rename'); }}>重命名</button>
-          <button className={`studio-button justify-start ${danger}`} onClick={() => { setMenuOpen(false); edit('delete'); }}>删除行程</button>
+          <button className="studio-button justify-start" onClick={() => { setMenuOpen(false); edit('rename', project); }}>重命名</button>
+          <button className={`studio-button justify-start ${danger}`} onClick={() => { setMenuOpen(false); edit('delete', project); }}>删除行程</button>
         </>}
       </div>}
     </div>
+    {children.length > 0 && <div className="project-card-children">
+      <button type="button" className="project-card-children-toggle" disabled={disabled}
+        aria-expanded={childrenOpen} onClick={() => setChildrenOpen(value => !value)}>
+        {childrenOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span>子项目 {children.length}</span>
+      </button>
+      {childrenOpen && <ul className="project-card-tree" aria-label={`${title} 的子项目`}>
+        {children.map(child => <ChildRow key={child.id} project={child} childrenMap={childrenMap}
+          disabled={disabled} openProject={openProject} edit={edit} />)}
+      </ul>}
+    </div>}
   </article>;
 }
 
@@ -243,7 +313,7 @@ export default function Dashboard({
   library, online, busy, error, onClearError, onRefresh, onOpenProject, onCreateBlank, onCreateSample, onLogout,
 }: DashboardProps) {
   const [theme, , toggleTheme] = useUiTheme();
-  const [view, setView] = useState<View>('personal');
+  const [view, setView] = useState<View>('owned');
   const [drawer, setDrawer] = useState(false);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
@@ -274,30 +344,43 @@ export default function Dashboard({
 
   const isAdmin = library.role === 'admin';
   useEffect(() => {
-    if (!isAdmin && view === 'admin') setView('personal');
+    if (!isAdmin && view === 'admin') setView('owned');
   }, [isAdmin, view]);
 
   const storage = library.storage ?? emptyStorage;
   const usage = ratio(storage.used_bytes, storage.quota_bytes);
-  const personal = library.projects.filter(project => !project.shared);
-  const shared = library.projects.filter(project => project.shared);
+  const owned = library.projects.filter(project => !project.shared && project.role === 'owner');
+  const sharedWithMe = library.projects.filter(project => !project.shared && project.role !== 'owner');
+  const legacyShared = library.projects.filter(project => project.shared);
+  const compare: ProjectCompare = (a, b) => {
+    if (sort === 'size') return (b.total_bytes ?? 0) - (a.total_bytes ?? 0);
+    if (sort === 'name') return titleOf(a).localeCompare(titleOf(b), 'zh-CN');
+    return Date.parse(b.updated_at) - Date.parse(a.updated_at);
+  };
+  const ownedTree = buildProjectTree(owned, compare);
+  const sharedTree = buildProjectTree(sharedWithMe, compare);
+  const legacyTree = buildProjectTree(legacyShared, compare);
   const ranking = library.projects.filter(project => project.role === 'owner')
     .sort((a, b) => (b.total_bytes ?? 0) - (a.total_bytes ?? 0));
-  const navigation: { id: View; title: string; icon: typeof Map; count?: number }[] = [
-    { id: 'personal', title: '我的行程', icon: Map, count: personal.length },
-    { id: 'shared', title: '共享与协作', icon: Share2, count: shared.length },
+  const navigation: { id: View; title: string; icon: typeof MapIcon; count?: number }[] = [
+    { id: 'owned', title: '我的项目', icon: MapIcon, count: ownedTree.roots.length },
+    { id: 'shared', title: '与我共享', icon: Share2, count: sharedTree.roots.length },
+    { id: 'legacy', title: '共享路段', icon: Link2, count: legacyTree.roots.length },
     { id: 'friends', title: '好友列表', icon: Users, count: friends.incoming.length || friends.friends.length },
   ];
   if (isAdmin) navigation.push({ id: 'admin', title: '管理员控制台', icon: Shield });
   const activeView = navigation.find(item => item.id === view) ?? navigation[0];
-  const projectView = activeView.id === 'personal' || activeView.id === 'shared';
-  const selected = activeView.id === 'shared' ? shared : personal;
-  const projects = selected.filter(project => titleOf(project).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-    .sort((a, b) => {
-      if (sort === 'size') return (b.total_bytes ?? 0) - (a.total_bytes ?? 0);
-      if (sort === 'name') return titleOf(a).localeCompare(titleOf(b), 'zh-CN');
-      return Date.parse(b.updated_at) - Date.parse(a.updated_at);
-    });
+  const projectView = activeView.id === 'owned' || activeView.id === 'shared' || activeView.id === 'legacy';
+  const selected = activeView.id === 'owned' ? owned
+    : activeView.id === 'shared' ? sharedWithMe
+      : activeView.id === 'legacy' ? legacyShared : [];
+  const tree = activeView.id === 'owned' ? ownedTree
+    : activeView.id === 'shared' ? sharedTree : legacyTree;
+  const searching = query.trim().length > 0;
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const projects = searching
+    ? [...selected].filter(project => titleOf(project).toLocaleLowerCase().includes(normalizedQuery)).sort(compare)
+    : tree.roots;
   const disabled = busy || saving;
 
   function edit(kind: ProjectAction['kind'], project: Summary) {
@@ -394,7 +477,9 @@ export default function Dashboard({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <header className={`flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-[var(--ui-surface)] px-4 py-2 lg:px-6 ${divider}`}>
         <h1 className="flex items-center gap-2 text-sm font-semibold">{activeView.title}
-          {projectView && <span className={`text-xs font-normal tabular-nums ${muted}`}>{selected.length}</span>}
+          {projectView && <span className={`text-xs font-normal tabular-nums ${muted}`}>
+            {searching ? projects.length : tree.roots.length}
+          </span>}
         </h1>
         {projectView && <div className="flex flex-wrap items-center gap-2">
           <label className={`flex items-center gap-1.5 focus-within:border-[var(--ui-primary)] focus-within:ring-1 focus-within:ring-[var(--ui-primary)] ${input}`}>
@@ -433,10 +518,13 @@ export default function Dashboard({
       <div className="min-h-0 flex-1 overflow-y-auto">
         {projectView && (projects.length ? <div className="grid grid-cols-1 items-start gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3 lg:p-6 xl:grid-cols-4">
           {projects.map(project => <ProjectCard key={project.id} project={project} disabled={disabled}
-            open={() => void onOpenProject(project.id)} edit={kind => edit(kind, project)} />)}
+            openProject={id => void onOpenProject(id)} edit={edit} childrenMap={tree.children}
+            path={searching && project.parentId && tree.byId.has(project.parentId)
+              ? ancestorPath(project, tree.byId) || undefined : undefined} />)}
         </div> : <p className={`p-6 text-sm ${muted}`}>{query.trim() ? '没有匹配的行程。' : !library.username
-          ? '正在加载行程…' : activeView.id === 'personal' ? '创建行程或打开香港示例，开始绘制路线。'
-            : '暂无共享行程。你可以在编辑器中共享路线，或接受旅伴的协作邀请。'}</p>)}
+          ? '正在加载行程…' : activeView.id === 'owned' ? '创建行程或打开香港示例，开始绘制路线。'
+            : activeView.id === 'shared' ? '暂无他人共享的项目。'
+              : '暂无共享路段。'}</p>)}
         {activeView.id === 'friends' && <div className="mx-auto grid max-w-5xl gap-6 p-4 lg:p-6">
           {friendNotice && <p role={friendNotice.error ? 'alert' : 'status'}
             className={`rounded-md px-3 py-2 text-sm ${friendNotice.error ? 'bg-[var(--ui-danger-soft)] ' + danger : 'bg-[var(--ui-accent-soft)]'}`}>

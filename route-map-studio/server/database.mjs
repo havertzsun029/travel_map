@@ -32,6 +32,8 @@ const schema = `
     data jsonb NOT NULL, revision integer NOT NULL DEFAULT 1, clocks jsonb NOT NULL DEFAULT '{}',
     updated_at timestamptz NOT NULL DEFAULT now()
   );
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS parent_id uuid REFERENCES documents(id) ON DELETE RESTRICT;
+  CREATE INDEX IF NOT EXISTS documents_parent ON documents(parent_id);
   CREATE TABLE IF NOT EXISTS members (
     doc uuid REFERENCES documents, account uuid REFERENCES accounts,
     role text NOT NULL CHECK (role IN ('editor','viewer')), PRIMARY KEY(doc, account)
@@ -40,6 +42,15 @@ const schema = `
     project uuid REFERENCES documents, segment uuid REFERENCES documents,
     day integer, PRIMARY KEY(project,segment)
   );
+  CREATE TABLE IF NOT EXISTS project_references (
+    project uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    source uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    ord bigserial,
+    PRIMARY KEY (project, source),
+    CHECK (project <> source)
+  );
+  CREATE INDEX IF NOT EXISTS project_references_source ON project_references(source);
   CREATE TABLE IF NOT EXISTS project_tiles (
     doc_id uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     tile_key text NOT NULL,

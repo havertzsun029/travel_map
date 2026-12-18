@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { openDatabase, resolveTileCacheDir } from './database.mjs';
 import { ensureCoverAsset, getActiveCoverAsset } from './cover.mjs';
-import { applyEdits, extractSegment, project, requireThat, validateGraph } from './graph.mjs';
+import {
+  applyEdits, applyProjectPatch, extractSegment, project, projectBaselineClock, requireThat, validateGraph,
+} from './graph.mjs';
 import { createTileManager, fontKey, isGzip, pbfKey } from './tiles.mjs';
 
 const app = express();
@@ -361,17 +363,332 @@ async function removeFriend(req, res) {
 app.post('/api/friends/remove', removeFriend);
 app.delete('/api/friends/:username', removeFriend);
 
-const access = `SELECT d.*, ${dataBytes} AS data_bytes, CASE WHEN owner=$2 THEN 'owner' ELSE m.role END AS role
-  FROM documents d LEFT JOIN members m ON m.doc=d.id AND m.account=$2
-  WHERE d.id=$1 AND (owner=$2 OR m.role IS NOT NULL)`;
-async function load(tx, id, account, lock = false) {
-  const doc = await one(tx, access + (lock ? ' FOR UPDATE OF d' : ''), [z.uuid().parse(id), account]);
-  requireThat(doc, 404, '行程不存在或访问权限已取消');
-  return doc;
+const roleRank = { viewer: 1, editor: 2 };
+
+async function docStub(tx, id) {
+  return one(tx, 'SELECT id,owner,shared,parent_id FROM documents WHERE id=$1', [z.uuid().parse(id)]);
 }
-async function audience(tx, doc) {
-  const result = await tx.query('SELECT account FROM members WHERE doc=$1', [doc.id]);
-  return [doc.owner, ...result.rows.map(row => row.account)];
+async function ancestorStubs(tx, doc) {
+  const chain = [];
+  const seen = new Set([doc.id]);
+  let current = doc;
+  while (current?.parent_id && !seen.has(current.parent_id)) {
+    const parent = await docStub(tx, current.parent_id);
+    if (!parent) break;
+    chain.push(parent);
+    seen.add(parent.id);
+    current = parent;
+  }
+  return chain;
+}
+// Effective permission combines direct membership on this document with the
+// highest role inherited from its ancestor chain. Descendants never grant
+// access upward or sideways.
+async function accessInfo(tx, doc, account) {
+  const ancestors = await ancestorStubs(tx, doc);
+  const chainIds = [doc.id, ...ancestors.map(item => item.id)];
+  const { rows } = await tx.query(
+    'SELECT doc,role FROM members WHERE account=$1 AND doc=ANY($2::uuid[])', [account, chainIds]);
+  const byDoc = new Map(rows.map(row => [row.doc, row.role]));
+  if (doc.owner === account) {
+    return { ancestors, byDoc, role: 'owner', directRole: null, inheritedRole: null };
+  }
+  const directRole = byDoc.get(doc.id) ?? null;
+  let inheritedRole = null;
+  for (let i = 1; i < chainIds.length; i++) {
+    const role = byDoc.get(chainIds[i]);
+    if (role && (!inheritedRole || roleRank[role] > roleRank[inheritedRole])) inheritedRole = role;
+  }
+  let role = inheritedRole;
+  if (directRole && (!role || roleRank[directRole] > roleRank[role])) role = directRole;
+  return { ancestors, byDoc, role, directRole, inheritedRole };
+}
+async function load(tx, id, account, lock = false) {
+  const doc = await one(tx, `SELECT *, ${dataBytes} AS data_bytes FROM documents d
+    WHERE d.id=$1${lock ? ' FOR UPDATE' : ''}`, [z.uuid().parse(id)]);
+  requireThat(doc, 404, '行程不存在或访问权限已取消');
+  const info = await accessInfo(tx, doc, account);
+  requireThat(info.role, 404, '行程不存在或访问权限已取消');
+  return Object.assign(doc, info);
+}
+async function rootOf(tx, doc) {
+  const ancestors = await ancestorStubs(tx, doc);
+  return ancestors.length ? ancestors[ancestors.length - 1].id : doc.id;
+}
+async function descendantRows(tx, rootId) {
+  const { rows } = await tx.query(`WITH RECURSIVE tree(id) AS (
+    SELECT id FROM documents WHERE id=$1 AND shared=false
+    UNION ALL
+    SELECT d.id FROM documents d JOIN tree t ON d.parent_id=t.id WHERE d.shared=false
+  ) SELECT d.id,d.owner,d.shared,d.parent_id,d.data FROM documents d JOIN tree t ON d.id=t.id`, [rootId]);
+  return rows;
+}
+async function treeDocIds(tx, doc) {
+  const rootId = await rootOf(tx, doc);
+  const { rows } = await tx.query(`WITH RECURSIVE tree(id) AS (
+    SELECT id FROM documents WHERE id=$1
+    UNION ALL
+    SELECT d.id FROM documents d JOIN tree t ON d.parent_id=t.id
+  ) SELECT id FROM tree`, [rootId]);
+  return rows.map(row => row.id);
+}
+async function affectedAccounts(tx, docs) {
+  const accountIds = new Set();
+  const treeIds = new Set();
+  for (const doc of docs) {
+    if (!doc) continue;
+    for (const id of await treeDocIds(tx, doc)) treeIds.add(id);
+  }
+  if (!treeIds.size) return [];
+  const ids = [...treeIds];
+  const addTreeAccounts = async docIds => {
+    const { rows: owners } = await tx.query(
+      'SELECT DISTINCT owner FROM documents WHERE id=ANY($1::uuid[])', [docIds]);
+    for (const row of owners) accountIds.add(row.owner);
+    const { rows: members } = await tx.query(
+      'SELECT DISTINCT account FROM members WHERE doc=ANY($1::uuid[])', [docIds]);
+    for (const row of members) accountIds.add(row.account);
+  };
+  await addTreeAccounts(ids);
+  // Any project whose read-only overlay can include one of these documents
+  // (old shared segment links or new project references) must refresh too.
+  const { rows: oldTargets } = await tx.query(
+    'SELECT DISTINCT project FROM links WHERE segment=ANY($1::uuid[])', [ids]);
+  const { rows: refTargets } = await tx.query(
+    'SELECT DISTINCT project FROM project_references WHERE source=ANY($1::uuid[])', [ids]);
+  const externalIds = new Set([...oldTargets, ...refTargets].map(row => row.project));
+  if (externalIds.size) {
+    const { rows: externalDocs } = await tx.query(
+      'SELECT id,owner,shared,parent_id FROM documents WHERE id=ANY($1::uuid[])', [[...externalIds]]);
+    const externalTree = new Set();
+    for (const doc of externalDocs) {
+      for (const id of await treeDocIds(tx, doc)) externalTree.add(id);
+    }
+    if (externalTree.size) await addTreeAccounts([...externalTree]);
+  }
+  return [...accountIds];
+}
+async function directMembersOf(tx, docId) {
+  const { rows } = await tx.query(`SELECT a.username,m.role FROM members m JOIN accounts a ON a.id=m.account
+    WHERE m.doc=$1 ORDER BY a.username`, [docId]);
+  return rows.map(row => ({ username: row.username, role: row.role }));
+}
+async function inheritedMembersOf(tx, info) {
+  if (!info.ancestors.length) return [];
+  const { rows } = await tx.query(`SELECT a.username,m.role FROM members m JOIN accounts a ON a.id=m.account
+    WHERE m.doc=ANY($1::uuid[]) ORDER BY a.username`, [info.ancestors.map(item => item.id)]);
+  const roles = new Map();
+  for (const row of rows) {
+    const current = roles.get(row.username);
+    if (!current || roleRank[row.role] > roleRank[current]) roles.set(row.username, row.role);
+  }
+  return [...roles].map(([username, role]) => ({ username, role }))
+    .sort((a, b) => a.username.localeCompare(b.username));
+}
+const visibleCte = `WITH RECURSIVE member_docs AS (
+    SELECT doc AS id FROM members WHERE account=$1
+  ), visible(id) AS (
+    SELECT d.id FROM documents d WHERE d.owner=$1 OR d.id IN (SELECT id FROM member_docs)
+    UNION
+    SELECT c.id FROM visible v JOIN documents p ON p.id=v.id
+      JOIN documents c ON c.parent_id=p.id
+    WHERE p.shared=false AND c.shared=false AND c.owner=p.owner
+  )`;
+
+// Load the complete visible project set (owned, directly shared and inherited
+// descendants) in one recursive query. Effective roles, ancestor inheritance
+// and collaborative flags are derived in memory from the visible parent chain.
+async function loadVisible(tx, account, { full = false } = {}) {
+  const columns = full
+    ? `d.id,d.owner,d.shared,d.parent_id,d.data,d.revision,d.updated_at,
+      d.data->>'title' AS title, ${dataBytes} AS data_bytes,
+      jsonb_array_length(d.data->'routes') AS count,a.username AS creator,
+      m.role AS direct_role,(mf.id IS NOT NULL) AS has_members_self`
+    : `d.id,d.owner,d.shared,d.parent_id,
+      m.role AS direct_role,(mf.id IS NOT NULL) AS has_members_self`;
+  const { rows } = await tx.query(`${visibleCte}, member_flags AS (
+      SELECT doc AS id FROM members GROUP BY doc
+    )
+    SELECT ${columns}
+    FROM documents d JOIN accounts a ON a.id=d.owner
+    JOIN visible v ON v.id=d.id
+    LEFT JOIN members m ON m.doc=d.id AND m.account=$1
+    LEFT JOIN member_flags mf ON mf.id=d.id${full ? ' ORDER BY d.updated_at DESC' : ''}`, [account]);
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const info = new Map();
+  const resolving = new Set();
+  const resolve = row => {
+    if (info.has(row.id)) return info.get(row.id);
+    if (resolving.has(row.id)) return null;
+    resolving.add(row.id);
+    const parent = row.parent_id ? byId.get(row.parent_id) ?? null : null;
+    const parentInfo = parent && parent.id !== row.id ? resolve(parent) : null;
+    const hasMembersChain = Boolean(row.has_members_self) || Boolean(parentInfo?.hasMembersChain);
+    const collaborative = Boolean(row.shared) || hasMembersChain;
+    let role = null;
+    let directRole = null;
+    let inheritedRole = null;
+    if (row.owner === account) {
+      role = 'owner';
+    } else {
+      directRole = row.direct_role ?? null;
+      inheritedRole = parentInfo?.role && parentInfo.role !== 'owner' ? parentInfo.role : null;
+      if (directRole && inheritedRole) {
+        role = roleRank[directRole] >= roleRank[inheritedRole] ? directRole : inheritedRole;
+      } else {
+        role = directRole ?? inheritedRole;
+      }
+    }
+    const value = {
+      role, directRole, inheritedRole, collaborative, hasMembersChain,
+      parentId: parent ? row.parent_id : null,
+    };
+    resolving.delete(row.id);
+    info.set(row.id, value);
+    return value;
+  };
+  for (const row of rows) resolve(row);
+  return { rows, byId, info };
+}
+
+async function loadVisibleReferences(tx, visible) {
+  const ids = [...visible.byId.keys()];
+  const refs = new Map();
+  if (!ids.length) return refs;
+  const { rows } = await tx.query(`SELECT r.project,r.source
+    FROM project_references r JOIN documents s ON s.id=r.source
+    WHERE r.project=ANY($1::uuid[]) AND r.source=ANY($1::uuid[]) AND s.shared=false
+    ORDER BY r.ord,r.source`, [ids]);
+  for (const row of rows) {
+    if (!visible.info.has(row.source)) continue;
+    if (!refs.has(row.project)) refs.set(row.project, []);
+    refs.get(row.project).push(row.source);
+  }
+  return refs;
+}
+
+async function removeGhostReferences(tx, ownerAccount) {
+  const { rows } = await tx.query(`${visibleCte} SELECT id FROM visible`, [ownerAccount]);
+  const visibleIds = rows.map(row => row.id);
+  if (!visibleIds.length) {
+    await tx.query(`DELETE FROM project_references
+      WHERE project IN (SELECT id FROM documents WHERE owner=$1)`, [ownerAccount]);
+    return;
+  }
+  await tx.query(`DELETE FROM project_references
+    WHERE project IN (SELECT id FROM documents WHERE owner=$1)
+      AND NOT (source=ANY($2::uuid[]))`, [ownerAccount, visibleIds]);
+}
+
+async function metadataFor(tx, doc, account, visible = null) {
+  const view = visible ?? await loadVisible(tx, account, { full: false });
+  const info = view.info.get(doc.id);
+  const refs = doc.shared ? new Map() : await loadVisibleReferences(tx, view);
+  return {
+    role: info?.role ?? doc.role,
+    inheritedRole: info ? info.inheritedRole : (doc.role === 'owner' ? null : doc.inheritedRole),
+    parentId: info?.parentId ?? null,
+    collaborative: info?.collaborative ?? Boolean(doc.shared),
+    referenceIds: doc.shared ? [] : (refs.get(doc.id) ?? []),
+  };
+}
+
+async function descendantRowsForRoots(tx, rootIds) {
+  const map = new Map(rootIds.map(id => [id, []]));
+  if (!rootIds.length) return map;
+  const { rows } = await tx.query(`WITH RECURSIVE roots AS (
+      SELECT id FROM documents WHERE id=ANY($1::uuid[]) AND shared=false
+    ), tree(root_id,id) AS (
+      SELECT id,id FROM roots
+      UNION ALL
+      SELECT t.root_id,d.id FROM tree t JOIN documents d ON d.parent_id=t.id
+      WHERE d.shared=false
+    )
+    SELECT t.root_id,d.id,d.owner,d.shared,d.parent_id,d.data
+    FROM tree t JOIN documents d ON d.id=t.id`, [rootIds]);
+  for (const row of rows) {
+    if (!map.has(row.root_id)) map.set(row.root_id, []);
+    map.get(row.root_id).push(row);
+  }
+  return map;
+}
+
+async function buildLinks(tx, doc, account, visible = null) {
+  // Caller already has access to doc; the batch visibility set filters every
+  // referenced source/old segment independently without per-node ancestor queries.
+  const view = visible ?? await loadVisible(tx, account, { full: false });
+  const links = new Map();
+  const orderedDocs = [];
+  const includedDocs = new Map();
+  const includeDoc = row => {
+    if (includedDocs.has(row.id)) return;
+    includedDocs.set(row.id, row);
+    orderedDocs.push(row);
+  };
+  const addLink = (row, kind, day = null) => {
+    if (links.has(row.id) || row.id === doc.id) return;
+    const data = row.data ?? {};
+    links.set(row.id, {
+      id: row.id, kind, day: day ?? null,
+      data: { title: data.title, nodes: data.nodes ?? [], routes: data.routes ?? [] },
+    });
+  };
+  includeDoc(doc);
+  const treeIds = [doc.id];
+  if (!doc.shared) {
+    const rows = (await descendantRows(tx, doc.id))
+      .filter(row => row.id !== doc.id)
+      .sort((a, b) => a.id.localeCompare(b.id));
+    for (const row of rows) {
+      if (row.owner !== doc.owner) continue;
+      if (!view.info.get(row.id)?.role) continue;
+      treeIds.push(row.id);
+      includeDoc(row);
+      addLink(row, 'child');
+    }
+    const { rows: refs } = await tx.query(`SELECT r.source,s.id,s.owner,s.shared,s.parent_id
+      FROM project_references r JOIN documents s ON s.id=r.source
+      WHERE r.project=ANY($1::uuid[]) AND s.shared=false
+      ORDER BY r.ord,r.source`, [treeIds]);
+    const seenSources = new Set();
+    const visibleSources = [];
+    for (const source of refs) {
+      if (seenSources.has(source.source)) continue;
+      seenSources.add(source.source);
+      if (!view.info.get(source.id)?.role) continue;
+      visibleSources.push(source);
+    }
+    const subtrees = await descendantRowsForRoots(tx, visibleSources.map(source => source.id));
+    for (const source of visibleSources) {
+      const subtree = (subtrees.get(source.id) ?? [])
+        .sort((a, b) => (a.id === source.id ? -1 : b.id === source.id ? 1 : a.id.localeCompare(b.id)));
+      for (const row of subtree) {
+        if (row.id === doc.id || row.owner !== source.owner) continue;
+        if (!view.info.get(row.id)?.role) continue;
+        includeDoc(row);
+        addLink(row, 'reference');
+      }
+    }
+  }
+  const includedIds = orderedDocs.map(row => row.id);
+  const { rows: oldLinks } = await tx.query(`SELECT l.project,l.segment,l.day,
+      d.id,d.owner,d.shared,d.parent_id,d.data
+    FROM links l JOIN documents d ON d.id=l.segment
+    WHERE l.project=ANY($1::uuid[]) AND d.shared=true
+    ORDER BY l.project,l.segment`, [includedIds]);
+  const byProject = new Map();
+  for (const row of oldLinks) {
+    if (!byProject.has(row.project)) byProject.set(row.project, []);
+    byProject.get(row.project).push(row);
+  }
+  for (const projectDoc of orderedDocs) {
+    for (const row of byProject.get(projectDoc.id) ?? []) {
+      if (row.id === doc.id) continue;
+      if (!view.info.get(row.id)?.role) continue;
+      addLink(row, 'segment', row.day);
+    }
+  }
+  return [...links.values()];
 }
 function sample(items, max) {
   if (items.length <= max) return items;
@@ -403,42 +720,62 @@ function summarizeProject({ data, ...row }, tileBytes) {
 }
 app.get('/api/projects', async (req, res) => {
   const { id, username, role } = req.user;
-  const { rows } = await db.query(`SELECT d.id,shared,data->>'title' AS title,updated_at,d.data,${dataBytes} AS data_bytes,
-      CASE WHEN owner=$1 THEN 'owner' ELSE m.role END AS role,
-      jsonb_array_length(data->'routes') AS count, a.username AS creator
-    FROM documents d JOIN accounts a ON a.id=d.owner
-    LEFT JOIN members m ON m.doc=d.id AND m.account=$1
-    WHERE owner=$1 OR m.role IS NOT NULL ORDER BY updated_at DESC`, [id]);
+  const visible = await loadVisible(db, id, { full: true });
+  const refs = await loadVisibleReferences(db, visible);
   const [tiles, storage] = await Promise.all([
-    tileManager.getProjectsTileBytes(rows.map(row => row.id)), getAccountStorage(id),
+    tileManager.getProjectsTileBytes(visible.rows.map(row => row.id)), getAccountStorage(id),
   ]);
-  res.json({ username, role, storage, projects: rows.map(row => summarizeProject(row, tiles.get(row.id).bytes)) });
+  const projects = [];
+  for (const row of visible.rows) {
+    const info = visible.info.get(row.id);
+    if (!info?.role) continue;
+    projects.push(summarizeProject({
+      id: row.id, shared: row.shared, title: row.title, updated_at: row.updated_at,
+      data: row.data, data_bytes: row.data_bytes, role: info.role, count: row.count,
+      creator: row.creator, parentId: info.parentId, collaborative: info.collaborative,
+      inheritedRole: info.inheritedRole,
+      referenceIds: row.shared ? [] : (refs.get(row.id) ?? []),
+    }, tiles.get(row.id)?.bytes ?? 0));
+  }
+  res.json({ username, role, storage, projects });
 });
 app.post('/api/projects', async (req, res) => {
   const data = validateGraph(project.parse(req.body));
+  const parentId = z.object({ parentId: z.uuid().nullable().optional() }).parse(req.body).parentId ?? null;
   const id = randomUUID();
+  let targets = [req.user.id];
   await withStorageLock(async () => {
+    if (parentId) {
+      const parent = await load(db, parentId, req.user.id);
+      requireThat(parent.role === 'owner', 403, '仅所有者可创建子项目');
+      requireThat(!parent.shared, 400, '仅完整项目可包含子项目');
+    }
     await checkQuota(db, req.user.id, await documentBytes(db, data));
-    await db.query('INSERT INTO documents (id,owner,shared,data) VALUES ($1,$2,false,$3)',
-      [id, req.user.id, JSON.stringify(data)]);
+    await db.query('INSERT INTO documents (id,owner,shared,data,parent_id) VALUES ($1,$2,false,$3,$4)',
+      [id, req.user.id, JSON.stringify(data), parentId]);
+    const created = await docStub(db, id);
+    targets = [...new Set([req.user.id, ...await affectedAccounts(db, [created])])];
   });
   if ((data.nodes?.length ?? 0) > 0 || (data.routes?.length ?? 0) > 0) {
     tileManager.scheduleProjectSync(id, data, undefined, tileOptions(req.user.id));
   }
-  notify([req.user.id]);
+  notify(targets);
   res.json({ id });
 });
 app.get('/api/projects/:id', async (req, res) => {
   const account = req.user.id;
   const doc = await load(db, req.params.id, account);
-  const links = await db.query(`SELECT d.id,d.data,l.day FROM links l JOIN documents d ON d.id=l.segment
-    LEFT JOIN members m ON m.doc=d.id AND m.account=$2 WHERE l.project=$1
-    AND (d.owner=$2 OR m.role IS NOT NULL) ORDER BY d.id`, [doc.id, account]);
-  const members = doc.shared && doc.role === 'owner'
-    ? (await db.query(`SELECT username,members.role FROM members JOIN accounts ON account=id
-      WHERE doc=$1 ORDER BY username`, [doc.id])).rows : [];
-  res.json({ id: doc.id, shared: doc.shared, revision: doc.revision, data: doc.data,
-    role: doc.role, links: links.rows, members });
+  const visible = await loadVisible(db, account, { full: false });
+  const meta = await metadataFor(db, doc, account, visible);
+  const payload = {
+    id: doc.id, shared: doc.shared, revision: doc.revision, data: doc.data,
+    role: meta.role, links: await buildLinks(db, doc, account, visible),
+    members: doc.role === 'owner' ? await directMembersOf(db, doc.id) : [],
+    parentId: meta.parentId, collaborative: meta.collaborative,
+    inheritedRole: meta.inheritedRole, referenceIds: meta.referenceIds,
+  };
+  if (doc.role === 'owner') payload.inheritedMembers = await inheritedMembersOf(db, doc);
+  res.json(payload);
 });
 
 // Serialize a document's modifications, including permission changes, on the same row.
@@ -448,10 +785,15 @@ function mutate(path, operation) {
     const outcome = await withStorageLock(() => db.transaction(async tx => {
       const doc = await load(tx, req.params.id, account, true);
       requireThat(doc.role === 'owner' || (doc.role === 'editor' && path === '/save'), 403, '没有编辑权限');
-      const targets = await audience(tx, doc);
+      const targets = [];
       const syncs = [];
+      const beforeAffected = path === '/members' ? await affectedAccounts(tx, [doc]) : [];
       const response = await operation(tx, doc, req.body, targets, syncs);
-      return { targets, response, syncs, owner: doc.owner };
+      const affected = await affectedAccounts(tx, [doc]);
+      return {
+        targets: [...new Set([...targets, ...beforeAffected, ...affected])],
+        response, syncs, owner: doc.owner,
+      };
     }));
     notify(outcome.targets);
     for (const item of outcome.syncs) {
@@ -463,34 +805,59 @@ function mutate(path, operation) {
 function checkVersion(doc, body) {
   requireThat(doc.revision === revision.parse(body.base), 409, '行程已在其他窗口更新');
 }
-async function update(tx, doc, data, clocks = {}) {
+async function update(tx, doc, data, clocks = doc.clocks) {
   await tx.query(`UPDATE documents SET revision=revision+1,data=$2,clocks=$3,updated_at=now()
     WHERE id=$1`, [doc.id, JSON.stringify(data), JSON.stringify(clocks)]);
   return { revision: doc.revision + 1 };
 }
-async function updateWithQuota(tx, doc, data, clocks = {}) {
+async function updateWithQuota(tx, doc, data, clocks = doc.clocks) {
   const bytes = await documentBytes(tx, data, clocks);
   await checkQuota(tx, doc.owner, Math.max(0, bytes - doc.data_bytes));
   return update(tx, doc, data, clocks);
 }
 mutate('/save', async (tx, doc, body, _targets, syncs) => {
-  if (!doc.shared) {
+  if (doc.shared) {
+    const next = applyEdits(doc, body);
+    const result = await updateWithQuota(tx, doc, next.data, next.clocks);
+    syncs.push({ id: doc.id, data: next.data });
+    // Include the canonical graph when another edit landed while this tab was editing.
+    if (body.base !== doc.revision) return { ...result, merged: next.data };
+    return result;
+  }
+  const input = body && typeof body === 'object' ? body : {};
+  const chainIds = [doc.id, ...doc.ancestors.map(item => item.id)];
+  const { has_members } = await one(tx,
+    'SELECT EXISTS(SELECT 1 FROM members WHERE doc=ANY($1::uuid[])) AS has_members', [chainIds]);
+  const collaborative = Boolean(has_members);
+  const hasData = Object.prototype.hasOwnProperty.call(input, 'data');
+  const hasPatch = Object.prototype.hasOwnProperty.call(input, 'changes')
+    || Object.prototype.hasOwnProperty.call(input, 'style')
+    || Object.prototype.hasOwnProperty.call(input, 'viewport');
+  requireThat(!(hasData && hasPatch), 400, '请选择一种保存方式');
+  if (hasData) {
+    requireThat(doc.role === 'owner', 403, '仅所有者可使用完整数据保存');
+    requireThat(!collaborative, 400, '协作项目请使用实体级合并保存');
     checkVersion(doc, body);
     const saved = validateGraph(project.parse(body.data));
-    const result = await updateWithQuota(tx, doc, saved);
+    const nextRevision = doc.revision + 1;
+    const clocks = {
+      ...doc.clocks, 'title/title': nextRevision, [projectBaselineClock]: nextRevision,
+    };
+    const result = await updateWithQuota(tx, doc, saved, clocks);
     syncs.push({ id: doc.id, data: saved });
     return result;
   }
-  const next = applyEdits(doc, body);
+  if (input.style !== undefined || input.viewport !== undefined) {
+    requireThat(doc.role === 'owner', 403, '仅所有者可修改样式或视口');
+  }
+  const next = applyProjectPatch(doc, body);
   const result = await updateWithQuota(tx, doc, next.data, next.clocks);
   syncs.push({ id: doc.id, data: next.data });
-  // Include the canonical graph when another edit landed while this tab was editing.
-  if (body.base !== doc.revision) return { ...result, merged: next.data };
-  return result;
+  return { ...result, merged: next.data };
 });
 mutate('/rename', async (tx, doc, body) => {
   const { title } = z.object({ title: z.string().trim().min(1).max(120) }).parse(body);
-  const clocks = doc.shared ? { ...doc.clocks, 'title/title': doc.revision + 1 } : doc.clocks;
+  const clocks = { ...doc.clocks, 'title/title': doc.revision + 1 };
   await updateWithQuota(tx, doc, { ...doc.data, title }, clocks);
   return { id: doc.id, title };
 });
@@ -503,12 +870,15 @@ mutate('/share', async (tx, doc, body, _targets, syncs) => {
   await tx.query('INSERT INTO documents (id,owner,shared,data) VALUES ($1,$2,true,$3)',
     [id, doc.owner, JSON.stringify(segment)]);
   await tx.query('INSERT INTO links(project,segment) VALUES ($1,$2)', [doc.id, id]);
-  await update(tx, doc, personal);
+  const nextRevision = doc.revision + 1;
+  const clocks = {
+    ...doc.clocks, 'title/title': nextRevision, [projectBaselineClock]: nextRevision,
+  };
+  await update(tx, doc, personal, clocks);
   syncs.push({ id, data: segment }, { id: doc.id, data: personal });
   return { id };
 });
 mutate('/members', async (tx, doc, body, targets) => {
-  requireThat(doc.shared, 400, '仅可邀请成员加入共享路线');
   const input = z.object({ username, role: z.enum(['editor','viewer']).nullable() }).parse(body);
   const member = await one(tx, 'SELECT id FROM accounts WHERE username=$1', [input.username]);
   requireThat(member && member.id !== doc.owner, 400, '请输入其他已注册用户的用户名');
@@ -518,6 +888,7 @@ mutate('/members', async (tx, doc, body, targets) => {
       DO UPDATE SET role=EXCLUDED.role`, [doc.id, member.id, input.role]);
   } else {
     await tx.query('DELETE FROM members WHERE doc=$1 AND account=$2', [doc.id, member.id]);
+    await removeGhostReferences(tx, member.id);
     await tx.query(`DELETE FROM links WHERE segment=$1 AND project IN
       (SELECT id FROM documents WHERE owner=$2)`, [doc.id, member.id]);
   }
@@ -540,29 +911,62 @@ mutate('/links', async (tx, doc, body) => {
   }
   return update(tx, doc, doc.data);
 });
+mutate('/references', async (tx, doc, body) => {
+  requireThat(!doc.shared, 400, '仅完整项目可引用其他项目');
+  const input = z.object({ id: z.uuid(), remove: z.boolean().optional() }).parse(body);
+  if (input.remove) {
+    await tx.query('DELETE FROM project_references WHERE project=$1 AND source=$2', [doc.id, input.id]);
+    return { ok: true };
+  }
+  requireThat(input.id !== doc.id, 409, '不能引用项目自身');
+  const source = await load(tx, input.id, doc.owner);
+  requireThat(!source.shared, 400, '仅可引用完整项目');
+  const docRoot = doc.ancestors.length ? doc.ancestors[doc.ancestors.length - 1].id : doc.id;
+  const sourceRoot = source.ancestors.length ? source.ancestors[source.ancestors.length - 1].id : source.id;
+  requireThat(docRoot !== sourceRoot, 409, '不能引用同一项目树中的项目');
+  const { rows: cycle } = await tx.query(`WITH RECURSIVE edges AS (
+      SELECT parent_id AS src,id AS dst FROM documents WHERE parent_id IS NOT NULL
+      UNION ALL
+      SELECT project AS src,source AS dst FROM project_references
+    ), reach(id) AS (
+      SELECT $1::uuid
+      UNION
+      SELECT e.dst FROM edges e JOIN reach r ON e.src=r.id
+    )
+    SELECT 1 AS found FROM reach WHERE id=$2 LIMIT 1`, [source.id, doc.id]);
+  requireThat(!cycle.length, 409, '不能形成循环引用');
+  const existing = await one(tx,
+    'SELECT 1 AS found FROM project_references WHERE project=$1 AND source=$2', [doc.id, source.id]);
+  requireThat(!existing, 409, '已引用该项目');
+  await tx.query('INSERT INTO project_references (project,source) VALUES ($1,$2)', [doc.id, source.id]);
+  return { ok: true };
+});
 
 app.delete('/api/projects/:id', async (req, res) => {
   const account = req.user.id;
-  const targets = await withStorageLock(async () => {
+  const { targets } = await withStorageLock(async () => {
     const outcome = await db.transaction(async tx => {
       const doc = await load(tx, req.params.id, account, true);
       requireThat(doc.role === 'owner', 403, '仅所有者可删除行程');
-      const targets = await audience(tx, doc);
+      const children = await one(tx, 'SELECT id FROM documents WHERE parent_id=$1 LIMIT 1', [doc.id]);
+      requireThat(!children, 409, '请先删除子项目');
+      const targets = new Set(await affectedAccounts(tx, [doc]));
       if (doc.shared) {
         const linkers = await tx.query(
           'SELECT DISTINCT d.owner FROM links l JOIN documents d ON d.id=l.project WHERE l.segment=$1',
           [doc.id]
         );
-        for (const row of linkers.rows) targets.push(row.owner);
+        for (const row of linkers.rows) targets.add(row.owner);
       }
       const tileKeys = await tileManager.releaseProjectTiles(doc.id, tx);
       await tx.query('DELETE FROM members WHERE doc=$1', [doc.id]);
       await tx.query('DELETE FROM links WHERE project=$1 OR segment=$1', [doc.id]);
+      await tx.query('DELETE FROM project_references WHERE project=$1 OR source=$1', [doc.id]);
       await tx.query('DELETE FROM documents WHERE id=$1', [doc.id]);
-      return { targets, tileKeys };
+      return { targets: [...targets], tileKeys };
     });
     await tileManager.gcOrphanTiles(outcome.tileKeys);
-    return outcome.targets;
+    return outcome;
   });
   notify(targets);
   res.json({});

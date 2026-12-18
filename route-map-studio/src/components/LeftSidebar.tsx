@@ -29,6 +29,7 @@ import {
   Anchor,
   Flag,
   Target,
+  ArrowUpRight,
 } from 'lucide-react';
 import type {
   LabelDirection,
@@ -65,6 +66,7 @@ interface LeftSidebarProps {
   globalSmoothness: number;
   daysOverride?: number;
   colorByDay: boolean;
+  linkLabels?: ReadonlyMap<string, string>;
   onSelectNode: (id: string | null) => void;
   onSelectRoute: (id: string | null) => void;
   onHoverDay: (day: number | null) => void;
@@ -174,6 +176,32 @@ function NodeKindIcon({ icon, className = 'w-3 h-3' }: { icon: NodeIcon; classNa
   }
 }
 
+function LinkReferenceBadge({
+  linkId,
+  linkLabels,
+}: {
+  linkId: string;
+  linkLabels?: ReadonlyMap<string, string>;
+}) {
+  if (!linkLabels) {
+    return <span className="text-xs text-[var(--ui-primary)]">引用</span>;
+  }
+  const sourceId = linkId.startsWith('link:') ? linkId.slice(5).split(':')[0] : '';
+  const sourceName = sourceId ? linkLabels.get(sourceId) : undefined;
+  if (!sourceName) {
+    return <span className="text-xs text-[var(--ui-primary)]">引用</span>;
+  }
+  return (
+    <span
+      className="inline-flex min-w-0 max-w-[96px] items-center gap-0.5 text-[11px] leading-none font-medium text-[var(--ui-primary)]"
+      title={`打开「${sourceName}」`}
+    >
+      <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 truncate">{sourceName}</span>
+    </span>
+  );
+}
+
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   viewer,
   nodes,
@@ -184,6 +212,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   globalSmoothness,
   daysOverride,
   colorByDay,
+  linkLabels,
   onSelectNode,
   onSelectRoute,
   onHoverDay,
@@ -918,7 +947,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
                     <div className="flex items-center gap-1">
                       {node.id.startsWith('link:') ? (
-                        <span className="text-xs text-[var(--ui-primary)]">引用</span>
+                        <LinkReferenceBadge linkId={node.id} linkLabels={linkLabels} />
                       ) : !viewer && <>
                       <button
                         onClick={(e) => {
@@ -1116,7 +1145,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           </div>
                         )}
                         {isLink ? (
-                          <span className="text-xs text-[var(--ui-primary)]">引用</span>
+                          <LinkReferenceBadge linkId={edge.id} linkLabels={linkLabels} />
                         ) : canEdit && <button
                           type="button"
                           onClick={(e) => {

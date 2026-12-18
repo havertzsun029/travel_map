@@ -1,7 +1,8 @@
-import type { MapNode, ProjectData, RouteEdge } from './types';
+import type { MapNode, ProjectData, RouteEdge, StyleConfig } from './types';
 import { DEFAULT_HUD, DEFAULT_STYLE } from './presets/samples';
 
 export type Role = 'owner' | 'editor' | 'viewer';
+export type InheritedRole = 'editor' | 'viewer';
 export type UserRole = 'user' | 'admin';
 export type StorageSummary = {
   used_bytes: number; project_bytes: number; tile_bytes: number; quota_bytes: number;
@@ -16,6 +17,10 @@ export type Summary = {
   id: string; title: string; shared: boolean; role: Role; count: number; creator: string; updated_at: string;
   node_count?: number; days?: number; theme_id?: string; data_bytes?: number;
   tile_bytes?: number; total_bytes?: number; preview?: ProjectPreview;
+  parentId?: string | null;
+  collaborative?: boolean;
+  inheritedRole?: InheritedRole | null;
+  referenceIds?: string[];
 };
 // Existing callers also use Library for the empty state before a response arrives.
 export type Library = { username: string; projects: Summary[]; role?: UserRole; storage?: StorageSummary };
@@ -30,10 +35,17 @@ export type AdminUserRow = {
   shared_count: number; created_at: string;
 };
 export type AdminUsersPayload = { default_quota_bytes: number; total_used_bytes: number; users: AdminUserRow[] };
-export type Link = { id: string; day: number | null; data: Graph };
+export type LinkKind = 'child' | 'reference' | 'segment';
+export type Link = { id: string; day: number | null; data: Graph; kind?: LinkKind };
+export type CloudMember = { username: string; role: Role };
 export type CloudDoc = {
   id: string; role: Role; shared: boolean; revision: number; data: Graph | ProjectData;
-  links: Link[]; members: { username: string; role: Role }[];
+  links: Link[]; members: CloudMember[];
+  parentId?: string | null;
+  collaborative?: boolean;
+  inheritedRole?: InheritedRole | null;
+  referenceIds?: string[];
+  inheritedMembers?: CloudMember[];
 };
 export type TileCacheStatus = {
   cached: number; total: number; syncing: boolean; bytes: number; done?: number; quotaExceeded?: boolean;
@@ -202,29 +214,46 @@ export function initialProject(doc: CloudDoc): ProjectData {
   };
 }
 
+export function linkSourceId(id: string | null | undefined): string | null {
+  if (!id?.startsWith('link:')) return null;
+  const rest = id.slice('link:'.length);
+  const separator = rest.indexOf(':');
+  const source = separator === -1 ? rest : rest.slice(0, separator);
+  return source || null;
+}
+
 export function withLinks(personal: Graph, links: Link[]): Graph {
   const nodes = personal.nodes.slice();
   const routes = personal.routes.slice();
+  const seen = new Set<string>();
   for (const link of links) {
+    if (!link || seen.has(link.id)) continue;
+    seen.add(link.id);
     const prefix = 'link:' + link.id + ':';
-    // A boundary stop may also belong to a private leg. Count the junction once.
+    const isolated = link.kind === 'child' || link.kind === 'reference';
     const priorStops = nodes.slice();
     const endpoints = new Map<string, string>();
     for (const node of link.data.nodes) {
-      const junction = priorStops.find(n => n.lng === node.lng && n.lat === node.lat && n.name === node.name);
+      // Legacy shared segments keep their historical junction dedupe. Child/reference
+      // overlays stay namespaced per project so equal names/coords never merge ownership.
+      const junction = !isolated
+        ? priorStops.find(n => n.lng === node.lng && n.lat === node.lat && n.name === node.name)
+        : undefined;
       const id = junction?.id ?? prefix + node.id;
       endpoints.set(node.id, id);
       if (!junction) nodes.push({ ...node, id, day: link.day ?? node.day });
     }
     for (const edge of link.data.routes) {
-      routes.push({ ...edge, id: prefix + edge.id, fromId: endpoints.get(edge.fromId)!,
-        toId: endpoints.get(edge.toId)!, day: link.day ?? edge.day });
+      const fromId = endpoints.get(edge.fromId);
+      const toId = endpoints.get(edge.toId);
+      if (!fromId || !toId) continue;
+      routes.push({ ...edge, id: prefix + edge.id, fromId, toId, day: link.day ?? edge.day });
     }
   }
   return { title: personal.title, nodes, routes };
 }
 
-type Change =
+export type Change =
   | { kind: 'title'; id: 'title'; value: string }
   | { kind: 'nodes'; id: string; value: MapNode | null }
   | { kind: 'routes'; id: string; value: RouteEdge | null }
@@ -253,6 +282,10 @@ function sameData(a: unknown, b: unknown): boolean {
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(key => sameData(left[key], right[key]));
+}
+
+function sameStyle(a: StyleConfig, b: StyleConfig): boolean {
+  return sameData({ ...a, mapboxToken: '' }, { ...b, mapboxToken: '' });
 }
 
 function diff(before: Graph, after: Graph): Change[] {
@@ -287,7 +320,7 @@ function diff(before: Graph, after: Graph): Change[] {
   return changes;
 }
 
-function applyChanges(data: Graph, changes: Change[]): Graph {
+function applyChanges<T extends Graph>(data: T, changes: Change[]): T {
   const next = { ...data, nodes: data.nodes.slice(), routes: data.routes.slice() };
   for (const change of changes) {
     if (change.kind === 'title') next.title = change.value;
@@ -306,14 +339,69 @@ function applyChanges(data: Graph, changes: Change[]): Graph {
 }
 
 export type SaveState = '已保存' | '等待保存' | '保存中' | '保存失败' | '版本冲突';
-export type UndoEntry = { undo: Change[]; redo: Change[] };
-export function undoGraph(current: Graph, entry: UndoEntry): Graph | null {
-  const next = applyChanges(current, entry.undo);
-  const restored = applyChanges(next, entry.redo);
+export type UndoEntry = {
+  undo: Change[];
+  redo: Change[];
+  undoStyle?: StyleConfig;
+  redoStyle?: StyleConfig;
+  undoViewport?: ProjectData['viewport'];
+  redoViewport?: ProjectData['viewport'];
+};
+export function undoGraph<T extends Graph | ProjectData>(current: T, entry: UndoEntry): T | null {
+  let next = applyChanges(current, entry.undo);
+  if (isProjectData(next)) {
+    if (entry.undoStyle) next = { ...next, style: entry.undoStyle };
+    if (entry.undoViewport) next = { ...next, viewport: entry.undoViewport };
+  }
+  let restored = applyChanges(next, entry.redo);
+  if (isProjectData(restored)) {
+    if (entry.redoStyle) restored = { ...restored, style: entry.redoStyle };
+    if (entry.redoViewport) restored = { ...restored, viewport: entry.redoViewport };
+  }
   if (diff(current, restored).length) return null;
+  if (isProjectData(current) || isProjectData(restored)) {
+    if (isProjectData(current) && isProjectData(restored) &&
+      (!sameData(current.style, restored.style) || !sameData(current.viewport, restored.viewport))) return null;
+  }
   const ids = new Set(next.nodes.map(n => n.id));
   if (next.routes.some(r => !ids.has(r.fromId) || !ids.has(r.toId))) return null;
   return next;
+}
+
+function isProjectData(data: Graph | ProjectData): data is ProjectData {
+  return 'style' in data && 'viewport' in data;
+}
+
+function isCollaborativeDoc(doc: CloudDoc): boolean {
+  if (doc.shared) return true;
+  if (doc.collaborative !== undefined) return doc.collaborative;
+  return doc.role !== 'owner' || Boolean(doc.inheritedRole);
+}
+
+function sameCloudDoc(a: CloudDoc, b: CloudDoc): boolean {
+  return a.id === b.id && a.role === b.role && a.shared === b.shared &&
+    a.revision === b.revision && sameData(a.data, b.data) && sameData(a.links, b.links) &&
+    sameData(a.members, b.members) && sameData(a.inheritedMembers, b.inheritedMembers) &&
+    sameData(a.parentId, b.parentId) && a.collaborative === b.collaborative &&
+    a.inheritedRole === b.inheritedRole && sameData(a.referenceIds, b.referenceIds);
+}
+
+const ROLE_RANK: Record<Role, number> = { owner: 3, editor: 2, viewer: 1 };
+
+function normalizeFreshDoc(doc: CloudDoc, previous: CloudDoc): CloudDoc {
+  let next = doc;
+  if (doc.role !== 'owner' && doc.inheritedMembers) next = { ...next, inheritedMembers: [] };
+  if (doc.role !== 'owner' && ROLE_RANK[previous.role] > ROLE_RANK[doc.role]) {
+    next = { ...next, members: [], inheritedMembers: [] };
+  }
+  return next;
+}
+
+function withoutAccess(doc: CloudDoc): CloudDoc {
+  return {
+    ...doc, role: 'viewer', links: [], members: [], inheritedMembers: [],
+    referenceIds: [], parentId: null, inheritedRole: null,
+  };
 }
 
 export function cleanData(data: ProjectData, shared: boolean): Graph | ProjectData {
@@ -330,14 +418,16 @@ export class EditorSession {
   draft: Graph | ProjectData;
   history: UndoEntry[] = [];
   undoing = false;
-  get readOnly() { return this.doc.role === "viewer"; }
+  revoked = false;
+  get readOnly() { return this.doc.role === "viewer" || this.revoked; }
+  get collaborative() { return isCollaborativeDoc(this.doc); }
   status: SaveState = '已保存';
   message = '';
   dirty = false;
   dragging = false;
   pendingRefresh = false;
   onChange = () => {};
-  onReplace = (_doc: CloudDoc) => {};
+  onReplace = (_doc: CloudDoc, _options?: { resetUndo?: boolean }) => {};
   onClosed = () => {};
   private timer?: number;
   private saving?: Promise<boolean>;
@@ -351,10 +441,33 @@ export class EditorSession {
   get path() { return '/projects/' + this.doc.id; }
 
   change(data: ProjectData) {
-    if (this.doc.role === 'viewer' || this.disposed) return;
+    if (this.readOnly || this.disposed) return;
     const next = cleanData(data, this.doc.shared);
     if (sameData(this.draft, next)) return;
+    const previous = this.draft;
     this.draft = next;
+    let persistentChanged = true;
+    if (!this.doc.shared) {
+      if (!this.collaborative) {
+        persistentChanged = true;
+      } else if (this.doc.role !== 'owner') {
+        // Non-owners may pan or restyle locally, but only graph edits are collaborative writes.
+        persistentChanged = diff(previous as Graph, next as Graph).length > 0;
+      } else {
+        const before = previous as ProjectData;
+        const after = next as ProjectData;
+        persistentChanged = diff(before, after).length > 0 ||
+          !sameStyle(before.style, after.style) || !sameData(before.viewport, after.viewport);
+      }
+    }
+    if (!persistentChanged) {
+      if (this.dirty && this.status === '等待保存' && !this.dragging) {
+        window.clearTimeout(this.timer);
+        this.timer = window.setTimeout(() => void this.flush(), 380);
+      }
+      this.onChange();
+      return;
+    }
     this.dirty = true;
     if (this.status !== '版本冲突') {
       this.status = '等待保存';
@@ -373,6 +486,13 @@ export class EditorSession {
   async flush(): Promise<boolean> {
     window.clearTimeout(this.timer);
     if (this.status === '版本冲突' || this.disposed || this.dragging) return false;
+    if (this.revoked) {
+      if (!this.dirty) return true;
+      this.status = '保存失败';
+      this.message = '访问权限已变更，本地修改仍保留';
+      this.onChange();
+      return false;
+    }
     if (this.saving) return this.saving;
     this.saving = this.writePending();
     const ok = await this.saving;
@@ -382,40 +502,183 @@ export class EditorSession {
   }
 
   private async writePending() {
+    let checkedCollaborative = false;
     while (this.dirty && !this.disposed) {
       ++this.refreshNumber;
       const sent = this.draft;
-      const { revision: base, data, shared } = this.doc;
-      const changes = shared ? diff(data, sent) : [];
+      const baselineDoc = this.doc;
+      const baseline = baselineDoc.data;
+      const base = baselineDoc.revision;
+      const shared = baselineDoc.shared;
+      const collaborative = this.collaborative;
+      const owner = baselineDoc.role === 'owner';
+      const changes = collaborative ? diff(baseline as Graph, sent as Graph) : [];
+      const sentProject = sent as ProjectData;
+      const baselineProject = baseline as ProjectData;
+      const fullCollaborative = collaborative && !shared;
+      const styleChanged = fullCollaborative && owner &&
+        !sameStyle(baselineProject.style, sentProject.style);
+      const viewportChanged = fullCollaborative && owner &&
+        !sameData(baselineProject.viewport, sentProject.viewport);
+      if (this.revoked || baselineDoc.role === 'viewer') {
+        this.status = '保存失败';
+        this.message = this.revoked ? '访问权限已变更，本地修改仍保留' : '当前为只读权限，本地修改仍保留';
+        this.onChange();
+        return false;
+      }
       if (shared && !changes.length) {
+        this.dirty = false;
+        break;
+      }
+      if (fullCollaborative && !changes.length && !styleChanged && !viewportChanged) {
+        this.dirty = false;
+        break;
+      }
+      if (!collaborative && sameData(baseline, sent)) {
         this.dirty = false;
         break;
       }
       this.status = '保存中';
       this.onChange();
       try {
-        const result = await api<{ revision: number; merged?: Graph }>(this.path + '/save',
-          shared ? { base, changes } : { base, data: sent });
-        this.doc = { ...this.doc, data: sent, revision: result.revision };
-        if (shared && !this.undoing) {
-          this.history.push({ undo: diff(sent, data), redo: changes });
-          if (this.history.length > 30) this.history.shift();
+        if (shared) {
+          const graphSent = sent as Graph;
+          const graphBaseline = baseline as Graph;
+          const result = await api<{ revision: number; merged?: Graph }>(this.path + '/save',
+            { base, changes });
+          this.doc = { ...this.doc, data: graphSent, revision: result.revision };
+          if (!this.undoing) {
+            this.history.push({ undo: diff(graphSent, graphBaseline), redo: changes });
+            if (this.history.length > 30) this.history.shift();
+          }
+          this.undoing = false;
+          this.dirty = sent !== this.draft;
+          if (result.merged) {
+            // Reapply only unsent local operations independent of the intervening changes.
+            const pending = diff(graphSent, this.draft as Graph);
+            const remote = diff(graphSent, result.merged);
+            const overlaps = pending.some(p => remote.some(r => changeKey(p) === changeKey(r)));
+            if (overlaps || this.dragging) throw new ApiError('保存期间有其他更新，请核对最新版本', 409);
+            this.doc = { ...this.doc, data: result.merged };
+            this.draft = applyChanges(result.merged, pending);
+            this.onReplace({ ...this.doc, data: this.draft }, { resetUndo: false });
+          }
+          if (this.dragging) break;
+          continue;
+        }
+        if (!collaborative) {
+          const result = await api<{ revision: number }>(this.path + '/save', { base, data: sent });
+          this.doc = { ...this.doc, data: sent, revision: result.revision };
+          this.dirty = !sameData(sent, this.draft);
+          if (this.dragging) break;
+          continue;
+        }
+        const payload: { base: number; changes: Change[]; style?: StyleConfig; viewport?: ProjectData['viewport'] } = {
+          base, changes,
+        };
+        if (styleChanged) payload.style = sentProject.style;
+        if (viewportChanged) payload.viewport = sentProject.viewport;
+        const result = await api<{ revision: number; merged?: ProjectData }>(this.path + '/save', payload);
+        if (!this.undoing) {
+          const entry: UndoEntry = { undo: diff(sent as Graph, baseline as Graph), redo: changes };
+          if (owner && styleChanged) {
+            entry.undoStyle = baselineProject.style;
+            entry.redoStyle = sentProject.style;
+          }
+          if (owner && viewportChanged) {
+            entry.undoViewport = baselineProject.viewport;
+            entry.redoViewport = sentProject.viewport;
+          }
+          if (entry.undo.length || entry.redo.length || entry.undoStyle || entry.undoViewport) {
+            this.history.push(entry);
+            if (this.history.length > 30) this.history.shift();
+          }
         }
         this.undoing = false;
-        this.dirty = sent !== this.draft;
-        if (result.merged) {
-          // Reapply only unsent local operations independent of the intervening changes.
-          const pending = diff(sent, this.draft);
-          const remote = diff(sent, result.merged);
-          const overlaps = pending.some(p => remote.some(r => changeKey(p) === changeKey(r)));
-          if (overlaps || this.dragging) throw new ApiError('保存期间有其他更新，请核对最新版本', 409);
-          this.doc = { ...this.doc, data: result.merged };
-          this.draft = applyChanges(result.merged, pending);
-          this.onReplace({ ...this.doc, data: this.draft });
+        const merged = result.merged;
+        if (merged) {
+          const draftNow = this.draft as ProjectData;
+          const pendingChanges = diff(sent as Graph, draftNow);
+          const pendingStyle = owner && !sameStyle(sentProject.style, draftNow.style);
+          const pendingViewport = owner && !sameData(sentProject.viewport, draftNow.viewport);
+          const remoteGraph = diff(sent as Graph, merged);
+          const remoteStyle = owner && !sameStyle(sentProject.style, merged.style);
+          const remoteViewport = owner && !sameData(sentProject.viewport, merged.viewport);
+          const overlaps = pendingChanges.some(p => remoteGraph.some(r => changeKey(p) === changeKey(r))) ||
+            (pendingStyle && remoteStyle) || (pendingViewport && remoteViewport);
+          this.doc = { ...this.doc, data: merged, revision: result.revision };
+          this.dirty = pendingChanges.length > 0 || pendingStyle || pendingViewport;
+          if (overlaps || this.dragging) {
+            this.dirty = this.dirty || this.dragging || sent !== this.draft;
+            throw new ApiError('保存期间有其他更新，请核对最新版本', 409);
+          }
+          let nextDraft = applyChanges(merged, pendingChanges) as ProjectData;
+          if (owner) {
+            nextDraft = {
+              ...nextDraft,
+              style: pendingStyle ? draftNow.style : merged.style,
+              viewport: pendingViewport ? draftNow.viewport : merged.viewport,
+            };
+          } else {
+            nextDraft = { ...nextDraft, style: draftNow.style, viewport: draftNow.viewport };
+          }
+          this.draft = nextDraft;
+          this.onReplace({ ...this.doc, data: this.draft }, { resetUndo: false });
+        } else {
+          const canonical: ProjectData = owner
+            ? sentProject
+            : { ...sentProject, style: baselineProject.style, viewport: baselineProject.viewport };
+          this.doc = { ...this.doc, data: canonical, revision: result.revision };
+          const draftNow = this.draft as ProjectData;
+          const pendingChanges = diff(sent as Graph, draftNow);
+          if (owner) {
+            const pendingStyle = !sameStyle(sentProject.style, draftNow.style);
+            const pendingViewport = !sameData(sentProject.viewport, draftNow.viewport);
+            this.dirty = pendingChanges.length > 0 || pendingStyle || pendingViewport;
+            this.draft = sent === draftNow ? canonical : draftNow;
+          } else {
+            this.dirty = pendingChanges.length > 0;
+            this.draft = sent === draftNow
+              ? { ...canonical, style: draftNow.style, viewport: draftNow.viewport }
+              : draftNow;
+          }
         }
         if (this.dragging) break;
       } catch (error) {
+        if (error instanceof ApiError && error.status === 400 && !shared && !collaborative && !checkedCollaborative) {
+          checkedCollaborative = true;
+          let fresh: CloudDoc | null = null;
+          try {
+            fresh = await api<CloudDoc>(this.path);
+          } catch {
+            fresh = null;
+          }
+          if (fresh && !this.disposed && isCollaborativeDoc(fresh)) {
+            this.doc = {
+              ...this.doc,
+              collaborative: fresh.collaborative,
+              role: fresh.role,
+              inheritedRole: fresh.inheritedRole,
+              parentId: fresh.parentId,
+              members: fresh.members,
+              inheritedMembers: fresh.inheritedMembers,
+              links: fresh.links,
+              referenceIds: fresh.referenceIds,
+            };
+            this.onChange();
+            continue;
+          }
+        }
         if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+          if (this.dirty || sent !== this.draft) {
+            this.revoked = true;
+            this.pendingRefresh = false;
+            this.doc = withoutAccess(this.doc);
+            this.status = '保存失败';
+            this.message = '访问权限已变更，本地修改仍保留';
+            this.onChange();
+            return false;
+          }
           this.onClosed();
           return false;
         }
@@ -435,28 +698,90 @@ export class EditorSession {
     const number = ++this.refreshNumber;
     this.pendingRefresh = true;
     try {
-      const fresh = await api<CloudDoc>(this.path);
+      const fetched = await api<CloudDoc>(this.path);
       if (this.disposed || number !== this.refreshNumber) return;
-      if (!force && (this.dirty || this.saving || this.dragging) && fresh.role !== 'viewer') return;
-      this.pendingRefresh = false;
-      const replace = force || fresh.revision !== this.doc.revision || fresh.role !== this.doc.role ||
-        (this.doc.shared && diff(this.doc.data, fresh.data).length > 0);
-      this.doc = fresh;
-      this.draft = fresh.data;
-      if (replace) {
+      this.revoked = false;
+      const previous = this.doc;
+      const previousDraft = this.draft;
+      const fresh = normalizeFreshDoc(fetched, previous);
+      const busy = this.dirty || Boolean(this.saving) || this.dragging;
+      if (force) {
+        const nextDraft = this.prepareFreshDraft(fresh, previous, previousDraft, true);
+        this.doc = fresh;
+        this.draft = nextDraft;
+        this.pendingRefresh = false;
         this.dirty = false;
         this.undoing = false;
+        this.history = [];
         this.status = '已保存';
         this.message = '';
-        this.onReplace(fresh);
+        this.onReplace({ ...fresh, data: nextDraft }, { resetUndo: true });
+        this.onChange();
+        return;
+      }
+      if (busy) {
+        const sameRevision = fresh.revision === previous.revision;
+        const sameDataNow = sameData(previous.data, fresh.data);
+        // Refresh metadata, links and effective role immediately, but keep the local save base
+        // and draft so pending edits survive member/reference/permission changes.
+        this.doc = { ...fresh, revision: previous.revision, data: previous.data };
+        this.pendingRefresh = !(sameRevision && sameDataNow);
+        if (this.doc.role !== 'viewer' && !this.revoked && this.dirty && !this.dragging &&
+          this.status !== '版本冲突') {
+          this.status = '等待保存';
+          this.message = '';
+          window.clearTimeout(this.timer);
+          this.timer = window.setTimeout(() => void this.flush(), 380);
+        }
+        this.onChange();
+        return;
+      }
+      const nextDraft = this.prepareFreshDraft(fresh, previous, previousDraft, false);
+      const changed = !sameCloudDoc(previous, fresh) || !sameData(previousDraft, nextDraft);
+      const resetUndo = !sameData(previousDraft, nextDraft) || previous.role !== fresh.role ||
+        previous.shared !== fresh.shared || isCollaborativeDoc(previous) !== isCollaborativeDoc(fresh);
+      this.doc = fresh;
+      this.draft = nextDraft;
+      this.pendingRefresh = false;
+      this.undoing = false;
+      this.status = '已保存';
+      this.message = '';
+      if (changed) {
+        this.dirty = false;
+        this.onReplace({ ...fresh, data: nextDraft }, { resetUndo });
       }
       this.onChange();
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404) this.onClosed();
-      else if (!this.disposed && number === this.refreshNumber) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+        if (this.dirty || this.dragging || this.saving) {
+          this.revoked = true;
+          this.pendingRefresh = false;
+          this.doc = withoutAccess(this.doc);
+          this.status = '保存失败';
+          this.message = '访问权限已变更，本地修改仍保留';
+          this.onChange();
+        } else {
+          this.onClosed();
+        }
+      } else if (!this.disposed && number === this.refreshNumber) {
         window.setTimeout(() => { if (!this.disposed) void this.refresh(); }, 2500);
       }
     }
+  }
+
+  private prepareFreshDraft(
+    fresh: CloudDoc,
+    previous: CloudDoc,
+    previousDraft: Graph | ProjectData,
+    force: boolean,
+  ): Graph | ProjectData {
+    if (fresh.shared) return fresh.data;
+    const freshProject = fresh.data as ProjectData;
+    if (!isProjectData(previousDraft)) return freshProject;
+    // Non-owners keep their local lens/style; promotion also preserves local edits.
+    const preserveLocal = fresh.role !== 'owner' || (!force && previous.role !== 'owner');
+    if (!preserveLocal) return freshProject;
+    return { ...freshProject, style: previousDraft.style, viewport: previousDraft.viewport };
   }
 
   dispose() {

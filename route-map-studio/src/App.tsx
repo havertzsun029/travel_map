@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import { Minimize2 } from 'lucide-react';
+import { ArrowLeft, Minimize2 } from 'lucide-react';
 import type {
   CustomThemePreset,
   LngLat,
@@ -61,7 +61,7 @@ import { RightPanel, type InspectorGroup } from './components/RightPanel';
 import type { WorkspaceProps } from './Workspace';
 import { CloudBar } from './CloudBar';
 import { useUiTheme } from './theme';
-import { getAuthToken, initialProject, withLinks, undoGraph } from './cloud';
+import { getAuthToken, initialProject, linkSourceId, withLinks, undoGraph } from './cloud';
 
 import { ImportModal } from './components/ImportModal';
 const LEFT_DRAWER_KEY = 'routemap.ed-left-open';
@@ -115,7 +115,8 @@ interface HistorySnapshot {
 export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const session = workspace?.session;
   const shared = session?.doc.shared ?? false;
-  const viewer = session?.doc.role === 'viewer';
+  const collaborative = session?.collaborative ?? false;
+  const viewer = session?.readOnly ?? false;
   const cloudTileBase = session ? `${location.origin}/api/tiles` : undefined;
   const [initial] = useState<ProjectData>(() => {
     if (!session) return loadInitialProject();
@@ -151,6 +152,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const [viewport, setViewport] = useState(initial.viewport);
 
   const links = session?.doc.links;
+  const linkLabels = useMemo(() => new Map(
+    links?.map(({ id, data }) => [id, data.title || '未命名项目'] as const)
+  ), [links]);
   const visible = useMemo(
     () => withLinks({ nodes, routes, title }, links ?? []),
     [nodes, routes, title, links]
@@ -213,7 +217,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   }, []);
 
   const pushUndo = useCallback(() => {
-    if (shared || viewer) return;
+    if (collaborative || viewer) return;
     const snap: HistorySnapshot = {
       nodes: structuredClone(nodesRef.current),
       routes: structuredClone(routesRef.current),
@@ -221,11 +225,11 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     setUndoStack((prev) => [...prev.slice(-24), snap]);
     setRedoStack([]);
     setIsDirty(true);
-  }, [shared, viewer]);
+  }, [collaborative, viewer]);
 
   const handleUndo = useCallback(() => {
     if (viewer) return;
-    if (session && shared) {
+    if (session && collaborative) {
       if (session.dirty) {
         showToast('请等待保存完成后再撤销');
         return;
@@ -242,6 +246,12 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setNodes(next.nodes);
       setRoutes(next.routes);
       setTitle(next.title);
+      if ('style' in next) {
+        if (entry.undoStyle) {
+          setStyleConfig((prev) => ({ ...next.style, mapboxToken: prev.mapboxToken }));
+        }
+        if (entry.undoViewport) setViewport(next.viewport);
+      }
       return;
     }
     const stack = undoStackRef.current;
@@ -256,10 +266,10 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     setNodes(prevSnap.nodes);
     setRoutes(prevSnap.routes);
     setIsDirty(true);
-  }, [session, shared, viewer, showToast]);
+  }, [session, collaborative, viewer, showToast]);
 
   const handleRedo = useCallback(() => {
-    if (shared || viewer) return;
+    if (collaborative || viewer) return;
     const stack = redoStackRef.current;
     if (stack.length === 0) return;
     const nextSnap = stack[stack.length - 1];
@@ -272,12 +282,13 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     setNodes(nextSnap.nodes);
     setRoutes(nextSnap.routes);
     setIsDirty(true);
-  }, [shared, viewer]);
+  }, [collaborative, viewer]);
 
   const requests = useRef(new Map<string, number>());
+  const applyingReplacement = useRef(false);
   useLayoutEffect(() => {
     if (!session) return;
-    session.onReplace = (doc) => {
+    session.onReplace = (doc, options) => {
       // Ignore geometry from requests superseded by an incoming graph.
       const data = initialProject(doc);
       for (const [id, seq] of requests.current) {
@@ -296,13 +307,16 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setTitle(data.title);
       setNodes(data.nodes);
       setRoutes(data.routes);
-      setUndoStack([]);
-      setRedoStack([]);
-      if (!doc.shared) {
+      if (options?.resetUndo) {
+        setUndoStack([]);
+        setRedoStack([]);
+      }
+      applyingReplacement.current = true;
+      if (!doc.shared && doc.role === 'owner') {
         setStyleConfig((prev) => ({ ...data.style, mapboxToken: prev.mapboxToken }));
         setViewport(data.viewport);
       }
-      if (doc.role === 'viewer') setToolMode('select');
+      if (doc.role === 'viewer' || session.revoked) setToolMode('select');
     };
     return () => {
       session.onReplace = () => {};
@@ -310,8 +324,29 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   }, [session]);
 
   useLayoutEffect(() => {
+    if (applyingReplacement.current) {
+      applyingReplacement.current = false;
+      return;
+    }
     session?.change({ version: 2, title, nodes, routes, viewport, style: styleConfig });
   }, [session, title, nodes, routes, viewport, styleConfig]);
+
+  const undoMode = session
+    ? `${session.doc.id}|${session.doc.shared ? 'shared' : collaborative ? 'collab' : 'data'}|${session.doc.role}`
+    : 'standalone';
+  const undoModeRef = useRef<string>();
+  useLayoutEffect(() => {
+    const previousMode = undoModeRef.current;
+    if (previousMode !== undefined && previousMode !== undoMode) {
+      setUndoStack([]);
+      setRedoStack([]);
+      if (session) {
+        session.history = [];
+        session.undoing = false;
+      }
+    }
+    undoModeRef.current = undoMode;
+  }, [session, undoMode]);
 
   // Persist basemap provider & Mapbox token settings
   useEffect(() => {
@@ -598,6 +633,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   // Map click add node + automatic reverse geocoding
   const handleMapClickAddNode = useCallback(
     (lng: number, lat: number) => {
+      if (viewer) return;
       pushUndo();
       setPendingDraft(null);
       const id = uid('n');
@@ -628,11 +664,12 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         );
       });
     },
-    [pushUndo, focusedDay]
+    [pushUndo, focusedDay, viewer]
   );
 
   const handleAddNodeFromSearch = useCallback(
     (result: SearchResult, tier: 'major' | 'minor') => {
+      if (viewer) return;
       pushUndo();
       setPendingDraft(null);
       const inferredIcon = inferNodeIcon(result.name, result.category);
@@ -657,7 +694,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       });
       showToast(`已标记${tier === 'major' ? '主要' : '次要'}目的地「${result.name}」`);
     },
-    [pushUndo, showToast, focusedDay]
+    [pushUndo, showToast, focusedDay, viewer]
   );
 
   const rehydrateAffectedEdges = useCallback(
@@ -683,6 +720,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   const handleUpdateNode = useCallback(
     (id: string, patch: Partial<MapNode>, recordUndo = false) => {
+      if (viewer) return;
+      if (id.startsWith('link:')) return;
       if (recordUndo) pushUndo();
       else setIsDirty(true);
       setNodes((prev) => {
@@ -690,18 +729,20 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         return 'day' in patch ? sortNodesByDay(next) : next;
       });
     },
-    [pushUndo]
+    [pushUndo, viewer]
   );
 
   const handleDeleteNode = useCallback(
     (id: string) => {
+      if (viewer) return;
+      if (id.startsWith('link:')) return;
       pushUndo();
       setNodes((prev) => prev.filter((n) => n.id !== id));
       setRoutes((prev) => prev.filter((r) => r.fromId !== id && r.toId !== id));
       if (selectedNodeId === id) setSelectedNodeId(null);
       if (connectFromId === id) setConnectFromId(null);
     },
-    [pushUndo, selectedNodeId, connectFromId]
+    [pushUndo, selectedNodeId, connectFromId, viewer]
   );
 
   const handleUpdateNodePos = useCallback(
@@ -719,13 +760,15 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   const handleUpdateNodeLabelOffset = useCallback(
     (nodeId: string, offset: [number, number], anchor: 'start' | 'middle' | 'end') => {
+      if (viewer) return;
+      if (nodeId.startsWith('link:')) return;
       setNodes((prev) =>
         prev.map((n) =>
           n.id === nodeId ? { ...n, labelOffset: offset, labelAnchor: anchor } : n
         )
       );
     },
-    []
+    [viewer]
   );
 
   // One-click smart label auto-avoidance
@@ -823,7 +866,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const handleNodeClickInConnectMode = useCallback(
     (nodeId: string) => {
       if (nodeId.startsWith('link:')) {
-        showToast('请在共享路线中编辑该站点');
+        showToast('连线模式下请先退出连线 (Esc)，再点击引用进入来源项目');
         return;
       }
       if (!connectFromId) {
@@ -841,6 +884,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   const handleUpdateRoute = useCallback(
     (id: string, patch: Partial<RouteEdge>, refetch = false, recordUndo = true) => {
+      if (viewer) return;
+      if (id.startsWith('link:')) return;
       const edge = routesRef.current.find((r) => r.id === id);
       if (!edge) return;
       if ('day' in patch || 'mode' in patch) {
@@ -877,11 +922,13 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         );
       }
     },
-    [hydrateEdgeRoute, pushUndo, showToast]
+    [hydrateEdgeRoute, pushUndo, showToast, viewer]
   );
 
   const handleReverseRoute = useCallback(
     (id: string) => {
+      if (viewer) return;
+      if (id.startsWith('link:')) return;
       const edge = routesRef.current.find((r) => r.id === id);
       if (!edge) return;
       if (routesRef.current.some((r) => r.fromId === edge.toId && r.toId === edge.fromId &&
@@ -928,13 +975,14 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       }
       showToast('已反转该路段起终点方向');
     },
-    [hydrateEdgeRoute, pushUndo, showToast]
+    [hydrateEdgeRoute, pushUndo, showToast, viewer]
   );
 
   // Fetch / filter public transit candidates for manual selection
   const handleFetchTransitOptions = useCallback(
     async (edgeId: string, preference: TransitPreference, autoSelectFirst: boolean) => {
       if (session?.readOnly) return;
+      if (edgeId.startsWith('link:')) return;
       const edge = routesRef.current.find((r) => r.id === edgeId);
       if (!edge || edge.mode !== 'transit') return;
       const from = nodesRef.current.find((n) => n.id === edge.fromId);
@@ -1004,6 +1052,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const handleSelectTransitOption = useCallback(
     (edgeId: string, option: TransitOption) => {
       if (session?.readOnly) return;
+      if (edgeId.startsWith('link:')) return;
       pushUndo();
       setRoutes((prev) =>
         prev.map((r) =>
@@ -1062,15 +1111,19 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   const handleDeleteRoute = useCallback(
     (id: string) => {
+      if (viewer) return;
+      if (id.startsWith('link:')) return;
       pushUndo();
       setRoutes((prev) => prev.filter((r) => r.id !== id));
       if (selectedRouteId === id) setSelectedRouteId(null);
     },
-    [pushUndo, selectedRouteId]
+    [pushUndo, selectedRouteId, viewer]
   );
 
   const handleInsertViaPoint = useCallback(
     (routeId: string, insertIndex: number, lngLat: LngLat) => {
+      if (viewer) return;
+      if (routeId.startsWith('link:')) return;
       const existing = routesRef.current.find((r) => r.id === routeId);
       if (!existing) return;
       pushUndo();
@@ -1111,11 +1164,13 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       }
       showToast('已插入控制点，可拖动塑形（右键删除）');
     },
-    [hydrateEdgeRoute, pushUndo, showToast]
+    [hydrateEdgeRoute, pushUndo, showToast, viewer]
   );
 
   const handleMoveViaPoint = useCallback(
     (routeId: string, viaIndex: number, lngLat: LngLat, commit: boolean) => {
+      if (viewer) return;
+      if (routeId.startsWith('link:')) return;
       const edge = routesRef.current.find((r) => r.id === routeId);
       if (!edge) return;
       if (session) session.dragging = !commit;
@@ -1123,11 +1178,13 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       handleUpdateRoute(routeId, { viaPoints }, commit && edge.mode !== 'free-curve' && edge.mode !== 'flight', false);
       if (commit) session?.endDrag();
     },
-    [session, handleUpdateRoute]
+    [session, handleUpdateRoute, viewer]
   );
 
   const handleRemoveViaPoint = useCallback(
     (routeId: string, viaIndex: number) => {
+      if (viewer) return;
+      if (routeId.startsWith('link:')) return;
       const existing = routesRef.current.find((r) => r.id === routeId);
       if (!existing) return;
       pushUndo();
@@ -1164,7 +1221,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         }
       }
     },
-    [hydrateEdgeRoute, pushUndo]
+    [hydrateEdgeRoute, pushUndo, viewer]
   );
 
   // Single-day focus toggle + smooth crop-aware zoom
@@ -1225,6 +1282,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   );
 
   const handleClearAll = useCallback(() => {
+    if (viewer) return;
     pushUndo();
     if (!session) clearRecoveryDraft();
     setPendingDraft(null);
@@ -1247,7 +1305,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     setConnectFromId(null);
     setIsDirty(false);
     showToast('已新建空白画布，可用顶部搜索框或「导入」快速建图');
-  }, [session, pushUndo, showToast]);
+  }, [session, pushUndo, showToast, viewer]);
 
   const handleSaveJson = useCallback(() => {
     const compact = serializeProjectCompact({
@@ -1317,6 +1375,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   const handleImportTrackFiles = useCallback(
     async (files: File[], mode: RouteMode) => {
+      if (viewer) return;
       try {
         const incomingNodes: MapNode[] = [];
         const incomingRoutes: RouteEdge[] = [];
@@ -1343,7 +1402,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         showToast('轨迹解析失败，请确认格式为 GPX / KML / GeoJSON');
       }
     },
-    [fitNodesInsideCrop, pushUndo, showToast]
+    [fitNodesInsideCrop, pushUndo, showToast, viewer]
   );
 
   const handleBatchImportPlaces = useCallback(
@@ -1584,18 +1643,36 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   const selectNode = useCallback(
     (id: string | null) => {
-      if (id?.startsWith('link:')) showToast('请在「引用路线」中打开共享路线进行编辑');
-      else setSelectedNodeId(id);
+      if (id?.startsWith('link:')) {
+        if (toolMode === 'connect') {
+          showToast('连线模式下请先退出连线 (Esc)，再点击引用进入来源项目');
+          return;
+        }
+        const source = linkSourceId(id);
+        if (source && workspace) void workspace.open(source);
+        else showToast('无法打开来源项目');
+        return;
+      }
+      setSelectedNodeId(id);
     },
-    [showToast]
+    [showToast, toolMode, workspace]
   );
 
   const selectRoute = useCallback(
     (id: string | null) => {
-      if (id?.startsWith('link:')) showToast('请在「引用路线」中打开共享路线进行编辑');
-      else setSelectedRouteId(id);
+      if (id?.startsWith('link:')) {
+        if (toolMode === 'connect') {
+          showToast('连线模式下请先退出连线 (Esc)，再点击引用进入来源项目');
+          return;
+        }
+        const source = linkSourceId(id);
+        if (source && workspace) void workspace.open(source);
+        else showToast('无法打开来源项目');
+        return;
+      }
+      setSelectedRouteId(id);
     },
-    [showToast]
+    [showToast, toolMode, workspace]
   );
 
   const handleChangeStyle = useCallback((patch: Partial<StyleConfig>) => {
@@ -1628,11 +1705,12 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       cloudStatus={status}
       cloudActions={actions}
       shared={shared}
+      collaborative={collaborative}
       title={title}
       onChangeTitle={(value) => { setTitle(value); setIsDirty(true); }}
-      canUndo={shared ? Boolean(session?.history.length) && !session?.dirty : undoStack.length > 0}
+      canUndo={collaborative ? Boolean(session?.history.length) && !session?.dirty : undoStack.length > 0}
       onUndo={handleUndo}
-      canRedo={!shared && redoStack.length > 0}
+      canRedo={!collaborative && redoStack.length > 0}
       onRedo={handleRedo}
       onLoadSample={() =>
         applyProjectData(
@@ -1651,14 +1729,22 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     <div className={`studio-editor h-screen w-screen flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] font-ui overflow-hidden ${viewer ? 'viewer' : ''}`}>
       {workspace ? (
         <CloudBar workspace={workspace} selected={selectedRouteId} viewport={viewport}
+          onFitProject={visible.nodes.length ? () => fitNodesInsideCrop(visible.nodes) : undefined}
           hasContent={nodes.length > 0 || routes.length > 0}>
           {renderHeader}
         </CloudBar>
       ) : renderHeader()}
+      {session && viewer && session.dirty && (
+        <div role="status"
+          className="shrink-0 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] px-3 py-1.5 text-xs text-[var(--ui-text-muted)]">
+          你已失去编辑权限。离开前可在文件菜单中选择「导出 JSON」，备份尚未保存的修改。
+        </div>
+      )}
 
       <div className="relative flex-1 flex min-h-0 overflow-hidden">
         <div className={leftOpen && !zenMode ? 'absolute inset-y-0 left-0 z-30 md:static md:shrink-0' : 'hidden'}>
           <LeftSidebar
+            linkLabels={linkLabels}
             viewer={viewer}
             nodes={visible.nodes}
             routes={visible.routes}
@@ -1700,51 +1786,66 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
           />
         </div>
 
-        <MapCanvas
-          zenMode={zenMode}
-          title={title}
-          nodes={visible.nodes}
-          routes={visible.routes}
-          styleConfig={styleConfig}
-          initialViewport={initial.viewport}
-          currentCenter={viewport.center}
-          currentZoom={viewport.zoom}
-          toolMode={toolMode}
-          setToolMode={(m) => {
-            setToolMode(m);
-            if (m !== 'connect') setConnectFromId(null);
-          }}
-          defaultRouteMode={defaultRouteMode}
-          setDefaultRouteMode={setDefaultRouteMode}
-          selectedNodeId={selectedNodeId}
-          selectedRouteId={selectedRouteId}
-          connectFromId={connectFromId}
-          highlightDay={hoveredDay ?? focusedDay}
-          onSelectNode={selectNode}
-          onSelectRoute={selectRoute}
-          onMapClickAddNode={handleMapClickAddNode}
-          onAddNodeFromSearch={handleAddNodeFromSearch}
-          onToggleReferenceLabels={() =>
-            setStyleConfig((prev) => ({
-              ...prev,
-              showReferenceLabels: !prev.showReferenceLabels,
-            }))
-          }
-          onNodeClickInConnectMode={handleNodeClickInConnectMode}
-          onBeforeDrag={pushUndo}
-          onUpdateNodePos={handleUpdateNodePos}
-          onUpdateNodeLabelOffset={handleUpdateNodeLabelOffset}
-          onInsertViaPoint={handleInsertViaPoint}
-          onMoveViaPoint={handleMoveViaPoint}
-          onRemoveViaPoint={handleRemoveViaPoint}
-          onViewportChange={(center, zoom) => setViewport({ center, zoom })}
-          onMapReady={(m) => {
-            mapRef.current = m;
-          }}
-          onCropRectChange={setCropRect}
-          cloudTileBase={cloudTileBase}
-          cloudToken={session ? (getAuthToken() ?? undefined) : undefined}
-        />
+        <div className="relative flex h-full min-w-0 flex-1">
+          <MapCanvas
+            zenMode={zenMode}
+            title={title}
+            nodes={visible.nodes}
+            routes={visible.routes}
+            styleConfig={styleConfig}
+            initialViewport={initial.viewport}
+            currentCenter={viewport.center}
+            currentZoom={viewport.zoom}
+            toolMode={toolMode}
+            setToolMode={(m) => {
+              setToolMode(m);
+              if (m !== 'connect') setConnectFromId(null);
+            }}
+            defaultRouteMode={defaultRouteMode}
+            setDefaultRouteMode={setDefaultRouteMode}
+            selectedNodeId={selectedNodeId}
+            selectedRouteId={selectedRouteId}
+            connectFromId={connectFromId}
+            highlightDay={hoveredDay ?? focusedDay}
+            onSelectNode={selectNode}
+            onSelectRoute={selectRoute}
+            onMapClickAddNode={handleMapClickAddNode}
+            onAddNodeFromSearch={handleAddNodeFromSearch}
+            onToggleReferenceLabels={() =>
+              setStyleConfig((prev) => ({
+                ...prev,
+                showReferenceLabels: !prev.showReferenceLabels,
+              }))
+            }
+            onNodeClickInConnectMode={handleNodeClickInConnectMode}
+            onBeforeDrag={pushUndo}
+            onUpdateNodePos={handleUpdateNodePos}
+            onUpdateNodeLabelOffset={handleUpdateNodeLabelOffset}
+            onInsertViaPoint={handleInsertViaPoint}
+            onMoveViaPoint={handleMoveViaPoint}
+            onRemoveViaPoint={handleRemoveViaPoint}
+            onViewportChange={(center, zoom) => setViewport({ center, zoom })}
+            onMapReady={(m) => {
+              mapRef.current = m;
+            }}
+            onCropRectChange={setCropRect}
+            cloudTileBase={cloudTileBase}
+            cloudToken={session ? (getAuthToken() ?? undefined) : undefined}
+          />
+          {!zenMode && workspace?.backTitle && workspace.goBack && (
+            <button
+              type="button"
+              className="studio-button absolute bottom-16 right-3 z-30 overflow-hidden border border-[var(--ui-border-strong)] bg-[var(--ui-surface)] text-[var(--ui-text)] shadow-[var(--ui-shadow)]"
+              style={{ maxWidth: 'min(240px, calc(100% - 24px))' }}
+              title={`返回 · ${workspace.backTitle}`}
+              aria-label={`返回 · ${workspace.backTitle}`}
+              onClick={() => { void workspace.goBack?.(); }}
+            >
+              <ArrowLeft size={14} className="shrink-0" />
+              <span className="min-w-0 truncate">返回 · {workspace.backTitle}</span>
+            </button>
+          )}
+        </div>
 
         {!viewer && (
           <RightPanel

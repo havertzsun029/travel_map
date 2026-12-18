@@ -5,6 +5,7 @@ import type { UiTheme } from '../theme';
 interface TopBarProps {
   viewer: boolean;
   shared: boolean;
+  collaborative?: boolean;
   title: string;
   onChangeTitle: (title: string) => void;
   leftOpen: boolean;
@@ -26,7 +27,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
-  viewer, shared, title, onChangeTitle, leftOpen, onToggleLeft, onToggleZen,
+  viewer, shared, collaborative = false, title, onChangeTitle, leftOpen, onToggleLeft, onToggleZen,
   theme, onToggleTheme, onBack, cloudStatus, cloudActions, canUndo, onUndo, onLoadSample,
   onClearAll, onSaveJson, onOpenImportModal, canRedo, onRedo,
 }: TopBarProps) {
@@ -51,8 +52,8 @@ export function TopBar({
   }
 
   return (
-    <header className="z-50 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] px-1 sm:gap-2 sm:px-2">
-      <div className="flex min-w-0 flex-1 items-center gap-1">
+    <header className="z-50 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] px-1 max-[409px]:gap-0.5 max-[409px]:[&_.studio-icon]:h-6 max-[409px]:[&_.studio-icon]:w-6 sm:gap-2 sm:px-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1 max-[409px]:gap-0.5">
         {onBack && (
           <button className="studio-button studio-icon" title="我的行程" aria-label="我的行程" onClick={onBack}>
             <ArrowLeft size={16} />
@@ -71,20 +72,20 @@ export function TopBar({
           readOnly={viewer}
           maxLength={256}
           onChange={(e) => onChangeTitle(e.target.value)}
-          className="w-full min-w-0 max-w-60 truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium placeholder:text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-2)] focus:border-[var(--ui-border)] focus:bg-[var(--ui-surface-2)]"
+          className="min-w-[64px] flex-1 max-w-60 truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium placeholder:text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-2)] focus:border-[var(--ui-border)] focus:bg-[var(--ui-surface-2)] max-[409px]:px-1"
           placeholder="未命名旅行路线"
         />
         {cloudStatus}
       </div>
 
-      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+      <div className="flex shrink-0 items-center gap-0.5 max-[409px]:gap-0 sm:gap-1">
         {cloudActions}
         {!viewer && (
           <button className="studio-button studio-icon" title="撤销 (Ctrl/⌘+Z)" aria-label="撤销" onClick={onUndo} disabled={!canUndo}>
             <Undo2 size={16} />
           </button>
         )}
-        {!viewer && !shared && (
+        {!viewer && !shared && !collaborative && (
           <button className="studio-button studio-icon" title="重做 (Ctrl/⌘+Shift+Z)" aria-label="重做" onClick={onRedo} disabled={!canRedo}>
             <Redo2 size={16} />
           </button>
