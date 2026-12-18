@@ -4,7 +4,7 @@
 
 ---
 
-## `v2.4.0-cloud.1`（2026-12-18，当前分支 `feat/multi-user-projects`，已完成腾讯云隔离环境验收，待切换线上）
+## `v2.4.0-cloud.1`（2026-12-18，已部署 `v240-cloud1-20261218`）
 
 ### 变更摘要
 
@@ -17,7 +17,7 @@
 
 - 本机与腾讯云 Ubuntu Node `v24.14.1` 隔离环境均通过 `npm run build`（`tsc -b && vite build`）及 `npm test`（10/10 服务端集成测试通过，含新增 `server/nesting-references.test.mjs`）。
 - 腾讯云隔离环境通过全部 Playwright 多账号端到端验证：`sync`（三浏览器实时协作/撤销/降级/撤权）、`workflow`（建子项目/共享/添加到我的旅行/移除保留源项目/返回与搜索）、`unsaved`（未保存降级只读草稿保护与 JSON 备份）、`legacy`（GeoJSON 导入/往返航班/PNG&SVG 导出/旧版路段协作）及 `verify-polish`（纯引用行程缩略图统计与 `查看全图` 交互）。
-- 本机无头 Edge 中文字体环境完成昼/夜双色桌面视觉验收。线上生产服务暂未切换，待确认后发布。
+- 本机无头 Edge 中文字体环境完成昼/夜双色桌面视觉验收；已备份生产数据库（`/var/backups/routemap/v240-cloud1-20261218/db`）并原子发布至腾讯云 `v240-cloud1-20261218`（保留 `v231-cloud1-20261218` 供回滚），线上通过 `routemap-studio.service` 运行状态、首页 `data-cloud`、新前端资源（`index-BqlolUVX.js` / `index-iqgMhWvX.css`）、封面/瓦片接口（`200`）及未登录鉴权（`401`）检查。
 
 ---
 
