@@ -51,6 +51,15 @@ const schema = `
     CHECK (project <> source)
   );
   CREATE INDEX IF NOT EXISTS project_references_source ON project_references(source);
+  CREATE TABLE IF NOT EXISTS footprints (
+    account uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    doc uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    node_ids text[] NOT NULL DEFAULT '{}'::text[],
+    route_ids text[] NOT NULL DEFAULT '{}'::text[],
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account, doc)
+  );
+  CREATE INDEX IF NOT EXISTS footprints_doc ON footprints(doc);
   CREATE TABLE IF NOT EXISTS project_tiles (
     doc_id uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     tile_key text NOT NULL,

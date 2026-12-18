@@ -7,6 +7,7 @@ import Dashboard from './components/Dashboard';
 import { withProjectPreviews } from './components/projectTree';
 import { useUiTheme } from './theme';
 import './workspace.css';
+import FootprintsView from './components/FootprintsView';
 
 function problem(error: unknown) {
   return error instanceof Error ? error.message : '请求失败，请重试';
@@ -38,6 +39,8 @@ export default function Workspace() {
   const [online, setOnline] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [footprintsOpen, setFootprintsOpen] = useState(false);
+  const [liveTick, setLiveTick] = useState(0);
   const [, redraw] = useState(0);
   const listVersion = useRef(0);
   const [backTitle, setBackTitle] = useState<string>();
@@ -72,6 +75,7 @@ export default function Workspace() {
     setLibrary({ username: '', projects: [] });
     setLoggedIn(false);
     setOnline(false);
+    setFootprintsOpen(false);
     setBusy(false);
     setError('');
   }, [closeEditor]);
@@ -89,6 +93,7 @@ export default function Workspace() {
       socket.onmessage = () => {
         if (stopped) return;
         setOnline(true);
+        setLiveTick(value => value + 1);
         void refreshList();
         void active.current?.refresh();
       };
@@ -232,6 +237,16 @@ export default function Workspace() {
     }
   }
 
+  async function openFootprintSource(id: string) {
+    setError('');
+    await open(id);
+    if (active.current?.doc.id === id) {
+      setFootprintsOpen(false);
+      return true;
+    }
+    return false;
+  }
+
   if (!loggedIn) return <CoverShowcase onAuthenticated={() => setLoggedIn(true)} />;
   if (session) return <>
     <App key={session.doc.id} workspace={{ session, library, online, open, refreshList, backTitle, goBack }} />
@@ -239,8 +254,18 @@ export default function Workspace() {
       className="fixed inset-x-[5%] bottom-[5%] z-[100] rounded-md border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 text-[var(--ui-danger)]"
       onClick={() => setError('')}>{error} ×</button>}
   </>;
+  if (footprintsOpen) return <FootprintsView
+    library={library}
+    online={online}
+    liveTick={liveTick}
+    error={error}
+    onClearError={() => setError('')}
+    onBack={() => { setFootprintsOpen(false); setError(''); }}
+    onRefreshLibrary={refreshList}
+    onOpenSource={openFootprintSource} />;
 
   return <Dashboard library={library} online={online} busy={busy} error={error}
     onClearError={() => setError('')} onRefresh={refreshList} onOpenProject={open}
-    onCreateBlank={() => create('blank')} onCreateSample={() => create('hk')} onLogout={logout} />;
+    onCreateBlank={() => create('blank')} onCreateSample={() => create('hk')} onLogout={logout}
+    onOpenFootprints={() => { setError(''); setFootprintsOpen(true); }} />;
 }

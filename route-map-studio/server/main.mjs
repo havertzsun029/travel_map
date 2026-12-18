@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { openDatabase, resolveTileCacheDir } from './database.mjs';
 import { ensureCoverAsset, getActiveCoverAsset } from './cover.mjs';
+import { buildFootprintProject, dedupeIds } from './footprints.mjs';
 import {
   applyEdits, applyProjectPatch, extractSegment, project, projectBaselineClock, requireThat, validateGraph,
 } from './graph.mjs';
@@ -776,6 +777,72 @@ app.get('/api/projects/:id', async (req, res) => {
   };
   if (doc.role === 'owner') payload.inheritedMembers = await inheritedMembersOf(db, doc);
   res.json(payload);
+});
+
+const footprintInput = z.object({
+  revision: z.int().positive(),
+  nodeIds: z.array(z.string().min(1).max(140)).max(5000),
+  routeIds: z.array(z.string().min(1).max(140)).max(5000),
+});
+
+// Footprints are private confirmations. List only the caller's own valid
+// sources after a batch permission check, then load document data for those
+// sources only instead of scanning every visible project body.
+app.get('/api/footprints', async (req, res) => {
+  const account = req.user.id;
+  const projects = await db.transaction(async tx => {
+    const visible = await loadVisible(tx, account, { full: false });
+    const { rows: selections } = await tx.query(`SELECT doc,node_ids,route_ids FROM footprints
+      WHERE account=$1 ORDER BY updated_at DESC,doc`, [account]);
+    const accessible = selections.filter(row => visible.info.get(row.doc)?.role);
+    if (!accessible.length) return [];
+    const ids = [...new Set(accessible.map(row => row.doc))];
+    const { rows: docs } = await tx.query(`SELECT id,revision,data->>'title' AS title,
+        data->'nodes' AS nodes,data->'routes' AS routes
+      FROM documents WHERE id=ANY($1::uuid[])`, [ids]);
+    const byId = new Map(docs.map(row => [row.id, row]));
+    const projects = [];
+    for (const selection of accessible) {
+      const doc = byId.get(selection.doc);
+      if (!doc) continue;
+      const project = buildFootprintProject(selection, doc);
+      if (project) projects.push(project);
+    }
+    return projects;
+  });
+  res.json({ projects });
+});
+
+// Every role, including viewer, may record a private footprint. Lock the
+// source row so permission, revision and entity validation share one atomic
+// transaction; selecting a source never changes the source document itself.
+app.post('/api/footprints/:id', async (req, res) => {
+  const account = req.user.id;
+  const docId = z.uuid().parse(req.params.id);
+  const input = footprintInput.parse(req.body);
+  const nodeIds = dedupeIds(input.nodeIds);
+  const routeIds = dedupeIds(input.routeIds);
+  await db.transaction(async tx => {
+    const doc = await load(tx, docId, account, true);
+    requireThat(doc.revision === input.revision, 409, '行程已在其他窗口更新');
+    const data = doc.data ?? {};
+    const validNodeIds = new Set((Array.isArray(data.nodes) ? data.nodes : [])
+      .map(node => node && typeof node.id === 'string' ? node.id : null).filter(Boolean));
+    const validRouteIds = new Set((Array.isArray(data.routes) ? data.routes : [])
+      .map(route => route && typeof route.id === 'string' ? route.id : null).filter(Boolean));
+    requireThat(nodeIds.every(id => validNodeIds.has(id)), 400, '选择的站点已不存在');
+    requireThat(routeIds.every(id => validRouteIds.has(id)), 400, '选择的路线已不存在');
+    if (!nodeIds.length && !routeIds.length) {
+      await tx.query('DELETE FROM footprints WHERE account=$1 AND doc=$2', [account, doc.id]);
+      return;
+    }
+    await tx.query(`INSERT INTO footprints (account,doc,node_ids,route_ids,updated_at)
+      VALUES ($1,$2,$3::text[],$4::text[],now())
+      ON CONFLICT (account,doc) DO UPDATE SET node_ids=EXCLUDED.node_ids,
+        route_ids=EXCLUDED.route_ids,updated_at=now()`,
+      [account, doc.id, nodeIds, routeIds]);
+  });
+  res.json({ ok: true });
 });
 
 // Serialize a document's modifications, including permission changes, on the same row.

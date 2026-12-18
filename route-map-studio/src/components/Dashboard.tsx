@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  ChevronDown, ChevronRight, HardDrive, Link2, Lock, LogOut, Map as MapIcon, Menu, Moon, MoreHorizontal,
+  ChevronDown, ChevronRight, Footprints, HardDrive, Link2, Lock, LogOut, Map as MapIcon, Menu, Moon, MoreHorizontal,
   Pencil, Plus, Search, Share2, Shield, Sun, Trash2, Users, X,
 } from 'lucide-react';
 import {
@@ -24,6 +24,7 @@ interface DashboardProps {
   onCreateBlank: () => Promise<void>;
   onCreateSample: () => Promise<void>;
   onLogout: () => Promise<void>;
+  onOpenFootprints: () => void;
 }
 
 const GB = 1024 ** 3;
@@ -311,6 +312,7 @@ function Admin({ onRefresh }: { onRefresh: DashboardProps['onRefresh'] }) {
 
 export default function Dashboard({
   library, online, busy, error, onClearError, onRefresh, onOpenProject, onCreateBlank, onCreateSample, onLogout,
+  onOpenFootprints,
 }: DashboardProps) {
   const [theme, , toggleTheme] = useUiTheme();
   const [view, setView] = useState<View>('owned');
@@ -456,6 +458,11 @@ export default function Dashboard({
             {item.count}
           </span>}
         </button>)}
+        <button type="button"
+          className={`flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-left text-sm hover:bg-[var(--ui-surface-2)] ${muted}`}
+          onClick={() => { setDrawer(false); onOpenFootprints(); }}>
+          <Footprints size={16} /><span className="flex-1">全球足迹</span>
+        </button>
       </nav>
       <section aria-label="个人存储空间" className={`mt-auto border-t p-4 text-xs tabular-nums ${divider}`}>
         <h2 className="flex items-center gap-2 font-semibold"><HardDrive size={15} />个人存储空间
