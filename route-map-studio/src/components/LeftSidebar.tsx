@@ -15,7 +15,6 @@ import {
   Footprints,
   Plane,
   CalendarDays,
-  Milestone,
   ArrowUpDown,
   ArrowLeftRight,
   ChevronUp,
@@ -151,25 +150,25 @@ function translateTransitModeTag(mode: string): string {
   }
 }
 
-function ModeIcon({ mode, className = 'w-3.5 h-3.5' }: { mode: RouteMode; className?: string }) {
+function ModeIcon({ mode, className = 'rms-mode-icon h-4 w-4' }: { mode: RouteMode; className?: string }) {
   switch (mode) {
     case 'transit':
-      return <BusFront className={`${className} text-[var(--ui-primary)]`} />;
+      return <BusFront className={className} />;
     case 'rail':
-      return <TrainFront className={`${className} text-emerald-300`} />;
+      return <TrainFront className={className} />;
     case 'walking':
-      return <Footprints className={`${className} text-sky-300`} />;
+      return <Footprints className={className} />;
     case 'free-curve':
-      return <Sparkles className={`${className} text-pink-300`} />;
+      return <Sparkles className={className} />;
     case 'flight':
-      return <Plane className={`${className} text-indigo-300`} />;
+      return <Plane className={className} />;
     case 'road':
     default:
-      return <RouteIcon className={`${className} text-[var(--ui-primary)]`} />;
+      return <RouteIcon className={className} />;
   }
 }
 
-function NodeKindIcon({ icon, className = 'w-3 h-3' }: { icon: NodeIcon; className?: string }) {
+function NodeKindIcon({ icon, className = 'h-4 w-4 shrink-0' }: { icon: NodeIcon; className?: string }) {
   switch (icon) {
     case 'airport':
       return <Plane className={className} />;
@@ -195,20 +194,20 @@ function LinkReferenceBadge({
   linkLabels?: ReadonlyMap<string, string>;
 }) {
   if (!linkLabels) {
-    return <span className="text-xs text-[var(--ui-primary)]">引用</span>;
+    return <span className="rms-link-ref">引用</span>;
   }
   const sourceId = linkId.startsWith('link:') ? linkId.slice(5).split(':')[0] : '';
   const sourceName = sourceId ? linkLabels.get(sourceId) : undefined;
   if (!sourceName) {
-    return <span className="text-xs text-[var(--ui-primary)]">引用</span>;
+    return <span className="rms-link-ref">引用</span>;
   }
   return (
     <span
-      className="inline-flex min-w-0 max-w-[96px] items-center gap-0.5 text-[11px] leading-none font-medium text-[var(--ui-primary)]"
+      className="rms-link-ref"
       title={`打开「${sourceName}」`}
     >
-      <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
-      <span className="min-w-0 truncate">{sourceName}</span>
+      <ArrowUpRight size={14} aria-hidden="true" />
+      <span>{sourceName}</span>
     </span>
   );
 }
@@ -290,52 +289,36 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const isArcMode = selectedRoute?.mode === 'free-curve' || selectedRoute?.mode === 'flight';
 
   return (
-    <aside id="studio-itinerary" data-visit-schedule={scheduleActive ? 'true' : undefined} className={`flex h-full w-[272px] max-w-[calc(100vw-48px)] shrink-0 flex-col border-r border-[var(--ui-border)] bg-[var(--ui-surface)] ${scheduleActive ? 'overflow-hidden' : 'overflow-y-auto'}`}>
-      {/* Trip Summary Header Card (Days + Total Distance + Interactive Day Focus Pills) */}
-      <div className="shrink-0 p-3 border-b border-[var(--ui-border)] bg-[var(--ui-surface-2)] space-y-2">
-        <div className="grid grid-cols-3 gap-1.5 text-center">
-          <div className="bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded-lg py-1.5 px-1">
-            <div className="text-[10px] text-[var(--ui-text-muted)] flex items-center justify-center gap-1">
-              <CalendarDays className="w-3 h-3 text-[var(--ui-primary)]" />
-              <span>{scheduleActive ? '路线天数' : '行程天数'}</span>
-            </div>
-            <div className="text-sm font-semibold text-[var(--ui-primary)] mt-0.5">
-              {stats.totalDays} <span className="text-[10px] font-normal text-[var(--ui-text-muted)]">天</span>
-            </div>
+    <aside id="studio-itinerary" data-visit-schedule={scheduleActive ? 'true' : undefined} className="rms-leftbar">
+      {/* Calm trip summary: three equal peers, no card fragmentation */}
+      <div className="rms-trip-summary">
+        <dl className="rms-trip-stats">
+          <div className="rms-trip-stat">
+            <dt>{scheduleActive ? '路线天数' : '行程天数'}</dt>
+            <dd>{stats.totalDays} 天</dd>
           </div>
-
-          <div className="bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded-lg py-1.5 px-1">
-            <div className="text-[10px] text-[var(--ui-text-muted)] flex items-center justify-center gap-1">
-              <Milestone className="w-3 h-3 text-[var(--ui-primary)]" />
-              <span>总里程</span>
-            </div>
-            <div className="text-sm font-semibold text-[var(--ui-primary)] mt-0.5 truncate">
+          <div className="rms-trip-stat">
+            <dt>总里程</dt>
+            <dd>
               {stats.totalDistanceKm < 20
                 ? stats.totalDistanceKm.toFixed(1)
                 : Math.round(stats.totalDistanceKm)}{' '}
-              <span className="text-[10px] font-normal text-[var(--ui-text-muted)]">km</span>
-            </div>
+              km
+            </dd>
           </div>
-
-          <div className="bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded-lg py-1.5 px-1">
-            <div className="text-[10px] text-[var(--ui-text-muted)] flex items-center justify-center gap-1">
-              <MapPin className="w-3 h-3 text-[var(--ui-primary)]" />
-              <span>目的地</span>
-            </div>
-            <div className="text-sm font-semibold text-[var(--ui-text)] mt-0.5">
-              {stats.stopCount} <span className="text-[10px] font-normal text-[var(--ui-text-muted)]">站</span>
-            </div>
+          <div className="rms-trip-stat">
+            <dt>目的地</dt>
+            <dd>{stats.stopCount} 站</dd>
           </div>
-        </div>
+        </dl>
 
-        {/* Interactive Per-day filter & single-day focus pills */}
         {stats.dayBreakdown.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 pt-0.5 max-h-20 overflow-y-auto">
+          <div className="rms-day-list" role="group" aria-label="按天筛选">
             {focusedDay !== null && (
               <button
                 type="button"
                 onClick={() => onToggleFocusDay(null)}
-                className="inline-flex items-center px-2 py-0.5 rounded-full bg-[var(--ui-surface-3)] hover:bg-[var(--ui-surface-3)] border border-[var(--ui-border)] text-[10px] text-[var(--ui-text)] transition"
+                className="rms-day-chip"
                 title="恢复显示全部天数"
               >
                 全部
@@ -348,24 +331,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <button
                   key={d.day}
                   type="button"
+                  aria-pressed={isFocused}
                   onMouseEnter={() => onHoverDay(d.day)}
                   onMouseLeave={() => onHoverDay(null)}
                   onClick={() => onToggleFocusDay(isFocused ? null : d.day)}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] transition ${
-                    isFocused
-                      ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                      : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text)] hover:border-[var(--ui-border)]'
-                  }`}
+                  className={`rms-day-chip${isFocused ? ' is-active' : ''}`}
                   title={isFocused ? '再次点击取消单日聚焦' : `悬停高亮 / 点击聚焦第 ${d.day} 天行程`}
                 >
                   {colorByDay && (
                     <span
-                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      className="rms-day-dot"
                       style={{ background: col }}
                     />
                   )}
-                  <span className="text-[var(--ui-primary)] font-medium">D{d.day}</span>
-                  <span className="text-[var(--ui-text-muted)]">{formatDistanceCompact(d.distanceKm)}</span>
+                  <span className="rms-day-label">D{d.day}</span>
+                  <span className="rms-day-distance">{formatDistanceCompact(d.distanceKm)}</span>
                 </button>
               );
             })}
@@ -374,29 +354,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className={`grid ${schedule ? 'grid-cols-3' : 'grid-cols-2'} shrink-0 border-b border-[var(--ui-border)] text-xs`}>
+      <div className={`rms-tabs ${schedule ? 'grid-cols-3' : 'grid-cols-2'}`}>
         <button
           onClick={() => setActiveTab('nodes')}
-          className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
-            activeTab === 'nodes'
-              ? 'border-[var(--ui-primary)] text-[var(--ui-primary)] bg-[var(--ui-surface-2)]'
-              : 'border-transparent text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-          }`}
+          className={`rms-tab${activeTab === 'nodes' ? ' is-active' : ''}`}
         >
-          <MapPin className="w-3.5 h-3.5" />
+          <MapPin size={15} aria-hidden="true" />
           <span>
             目的地 ({focusedDay !== null ? `${visibleNodes.length}/${nodes.length}` : nodes.length})
           </span>
         </button>
         <button
           onClick={() => setActiveTab('routes')}
-          className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
-            activeTab === 'routes'
-              ? 'border-[var(--ui-primary)] text-[var(--ui-primary)] bg-[var(--ui-surface-2)]'
-              : 'border-transparent text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-          }`}
+          className={`rms-tab${activeTab === 'routes' ? ' is-active' : ''}`}
         >
-          <GitBranch className="w-3.5 h-3.5" />
+          <GitBranch size={15} aria-hidden="true" />
           <span>
             路线段 (
             {focusedDay !== null
@@ -409,13 +381,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('visits')}
-            className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
-              activeTab === 'visits'
-                ? 'border-[var(--ui-primary)] text-[var(--ui-primary)] bg-[var(--ui-surface-2)]'
-                : 'border-transparent text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-            }`}
+            className={`rms-tab${activeTab === 'visits' ? ' is-active' : ''}`}
           >
-            <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
+            <CalendarDays size={15} aria-hidden="true" />
             <span>日程</span>
           </button>
         )}
@@ -423,26 +391,26 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
       {/* Selected Node Inspector */}
       {!scheduleActive && selectedNode && (
-        <div className="p-3 bg-[var(--ui-surface-2)] border-b border-[var(--ui-border)] space-y-2.5">
-          <div className="flex items-center justify-between gap-1">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="text-[11px] font-medium text-[var(--ui-primary)]">编辑选中目的地</span>
+        <div className="rms-inspector">
+          <div className="rms-inspector-head">
+            <div className="rms-inspector-title-wrap">
+              <span className="rms-inspector-title">编辑选中目的地</span>
               {schedule && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('visits')}
-                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] text-[var(--ui-text-muted)] transition hover:bg-[var(--ui-surface-3)] hover:text-[var(--ui-primary)]"
+                  className="rms-link-btn"
                   title="在日程中查看此地点并预选关联"
                 >
-                  <CalendarDays className="w-2.5 h-2.5" aria-hidden="true" />
+                  <CalendarDays size={14} aria-hidden="true" />
                   <span>查看日程</span>
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-1">
+            <div className="rms-inspector-actions">
               <button
                 onClick={() => onStartConnectFrom(selectedNode.id)}
-                className="px-2 py-0.5 rounded bg-[var(--ui-accent-soft)] hover:bg-[var(--ui-accent-soft)] text-[var(--ui-primary)] text-[11px] transition"
+                className="rms-btn rms-btn-soft"
               >
                 从此连线
               </button>
@@ -450,25 +418,22 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 onClick={() =>
                   onUpdateNode(selectedNode.id, { hideLabel: !selectedNode.hideLabel }, true)
                 }
-                className={`p-1 rounded transition ${
-                  selectedNode.hideLabel
-                    ? 'bg-[var(--ui-surface-3)] text-[var(--ui-primary)]'
-                    : 'hover:bg-[var(--ui-surface-3)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-                }`}
+                className={`rms-icon-btn${selectedNode.hideLabel ? ' is-active' : ''}`}
+                aria-pressed={selectedNode.hideLabel}
                 title={selectedNode.hideLabel ? '显示该站点文字标签' : '隐藏该站点文字标签'}
               >
                 {selectedNode.hideLabel ? (
-                  <EyeOff className="w-3.5 h-3.5" />
+                  <EyeOff size={16} />
                 ) : (
-                  <Eye className="w-3.5 h-3.5" />
+                  <Eye size={16} />
                 )}
               </button>
               <button
                 onClick={() => onDeleteNode(selectedNode.id)}
-                className="p-1 rounded hover:bg-red-500/20 text-[var(--ui-text-muted)] hover:text-red-300 transition"
+                className="rms-icon-btn is-danger"
                 title="删除此目的地"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 size={16} />
               </button>
             </div>
           </div>
@@ -477,35 +442,31 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             type="text"
             value={selectedNode.name}
             onChange={(e) => onUpdateNode(selectedNode.id, { name: e.target.value })}
-            className="w-full bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded-md px-2.5 py-1.5 text-xs text-[var(--ui-text)] focus:outline-none focus:border-[var(--ui-primary)]"
+            className="rms-input"
             placeholder="显示地名"
+            aria-label="显示地名"
           />
 
-          <div className="flex items-center gap-1.5">
+          <div className="rms-inspector-row">
             <button
               onClick={() => onUpdateNode(selectedNode.id, { tier: 'major' }, true)}
-              className={`flex-1 py-1 rounded-md text-xs flex items-center justify-center gap-1 border transition ${
-                selectedNode.tier === 'major'
-                  ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                  : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-              }`}
+              aria-pressed={selectedNode.tier === 'major'}
+              className={`rms-option${selectedNode.tier === 'major' ? ' is-active' : ''}`}
             >
-              <Star className="w-3 h-3 fill-current" />
+              <Star size={14} className="fill-current" aria-hidden="true" />
               主要
             </button>
             <button
               onClick={() => onUpdateNode(selectedNode.id, { tier: 'minor' }, true)}
-              className={`flex-1 py-1 rounded-md text-xs flex items-center justify-center gap-1 border transition ${
-                selectedNode.tier === 'minor'
-                  ? 'bg-[var(--ui-surface-3)] border-[var(--ui-border)] text-[var(--ui-text)]'
-                  : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-              }`}
+              aria-pressed={selectedNode.tier === 'minor'}
+              className={`rms-option${selectedNode.tier === 'minor' ? ' is-active' : ''}`}
             >
-              <Circle className="w-2.5 h-2.5 fill-current" />
+              <Circle size={12} className="fill-current" aria-hidden="true" />
               次要
             </button>
             <select
               value={selectedNode.day ?? ''}
+              aria-label="归属天数"
               onChange={(e) =>
                 onUpdateNode(
                   selectedNode.id,
@@ -513,7 +474,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   true
                 )
               }
-              className="bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded-md px-2 py-1 text-xs text-[var(--ui-text)] focus:outline-none focus:border-[var(--ui-primary)]"
+              className="rms-select"
             >
               <option value="">不限天</option>
               {DAY_OPTIONS.map((d) => (
@@ -525,7 +486,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </div>
 
           {/* Minimal Semantic Node Marker Strip (Dot / Airport / Station / Port / Start / End) */}
-          <div className="grid grid-cols-6 gap-1">
+          <div className="rms-option-grid rms-icon-grid" role="group" aria-label="地点标记">
             {NODE_ICON_ORDER.map((iconId) => {
               const active = (selectedNode.icon ?? 'dot') === iconId;
               return (
@@ -534,22 +495,19 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   type="button"
                   onClick={() => onUpdateNode(selectedNode.id, { icon: iconId }, true)}
                   title={NODE_ICON_META[iconId].description}
-                  className={`py-1 rounded border flex flex-col items-center justify-center gap-0.5 text-[9.5px] transition ${
-                    active
-                      ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                      : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-                  }`}
+                  aria-pressed={active}
+                  className={`rms-option rms-icon-option${active ? ' is-active' : ''}`}
                 >
-                  <NodeKindIcon icon={iconId} className="w-2.5 h-2.5" />
+                  <NodeKindIcon icon={iconId} className="h-4 w-4" />
                   <span>{NODE_ICON_META[iconId].shortLabel}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 text-[10px] text-[var(--ui-text-muted)]">
-            <label className="flex items-center gap-1 bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-2 py-1">
-              <span className="text-[var(--ui-text-muted)]">纬</span>
+          <div className="rms-coord-grid">
+            <label className="rms-coord-field">
+              <span>纬</span>
               <input
                 type="number"
                 step="0.0005"
@@ -564,11 +522,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     onCommitNodeCoords(selectedNode.id, selectedNode.lng, selectedNode.lat);
                   }
                 }}
-                className="w-full bg-transparent text-[var(--ui-text)] font-mono focus:outline-none"
               />
             </label>
-            <label className="flex items-center gap-1 bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-2 py-1">
-              <span className="text-[var(--ui-text-muted)]">经</span>
+            <label className="rms-coord-field">
+              <span>经</span>
               <input
                 type="number"
                 step="0.0005"
@@ -583,16 +540,15 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     onCommitNodeCoords(selectedNode.id, selectedNode.lng, selectedNode.lat);
                   }
                 }}
-                className="w-full bg-transparent text-[var(--ui-text)] font-mono focus:outline-none"
               />
             </label>
           </div>
 
           <div>
-            <div className="text-[10px] text-[var(--ui-text-muted)] mb-1">
+            <div className="rms-field-label">
               标签方位（拖动文字或方向键微调）
             </div>
-            <div className="grid grid-cols-8 gap-1">
+            <div className="rms-direction-grid">
               {DIRECTIONS.map((d) => (
                 <button
                   key={d.dir}
@@ -609,7 +565,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       true
                     );
                   }}
-                  className="py-1 rounded bg-[var(--ui-surface-2)] hover:bg-[var(--ui-surface-3)] border border-[var(--ui-border)] text-xs text-[var(--ui-text)] hover:text-[var(--ui-primary)] transition"
+                  className="rms-option rms-direction-btn"
                 >
                   {d.symbol}
                 </button>
@@ -621,42 +577,42 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
       {/* Selected Route Inspector */}
       {!scheduleActive && selectedRoute && (
-        <div className="p-3 bg-[var(--ui-surface-2)] border-b border-[var(--ui-border)] space-y-2.5 max-h-[58%] overflow-y-auto">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-sky-300 truncate">
+        <div className="rms-inspector rms-route-inspector">
+          <div className="rms-inspector-head">
+            <div className="min-w-0 flex-1">
+              <div className="rms-inspector-title">
                 {nodeMap.get(selectedRoute.fromId)?.name ?? '?'} →{' '}
                 {nodeMap.get(selectedRoute.toId)?.name ?? '?'}
               </div>
-              <div className="text-[10px] text-[var(--ui-text-muted)] flex items-center gap-2 mt-0.5">
+              <div className="rms-row-meta mt-0.5">
                 <span>{formatDistance(getEdgeDistanceKm(selectedRoute, nodeMap), 'zh')}</span>
                 {selectedRoute.transitSummary && (
-                  <span className="px-1.5 py-0.2 rounded bg-[var(--ui-accent-soft)] text-[var(--ui-primary)] font-mono truncate max-w-[140px]">
+                  <span className="rms-tag">
                     {selectedRoute.transitSummary}
                   </span>
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="rms-inspector-actions">
               <button
                 onClick={() => onReverseRoute(selectedRoute.id)}
-                className="p-1 rounded hover:bg-[var(--ui-surface-3)] text-[var(--ui-text-muted)] hover:text-[var(--ui-primary)] transition"
+                className="rms-icon-btn"
                 title="反转起点与终点方向 (A ↔ B)"
               >
-                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <ArrowLeftRight size={16} />
               </button>
               <button
                 onClick={() => onDeleteRoute(selectedRoute.id)}
-                className="p-1 rounded hover:bg-red-500/20 text-[var(--ui-text-muted)] hover:text-red-300 transition"
+                className="rms-icon-btn is-danger"
                 title="删除此路段"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 size={16} />
               </button>
             </div>
           </div>
 
           {/* 6-Mode Selector */}
-          <div className="grid grid-cols-3 gap-1">
+          <div className="rms-option-grid grid-cols-3">
             {ROUTE_MODE_ORDER.map((mode) => (
               <button
                 key={mode}
@@ -679,30 +635,28 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     mode !== 'free-curve' && mode !== 'flight'
                   )
                 }
-                className={`py-1.5 px-1 rounded-md text-[11px] flex items-center justify-center gap-1 border transition ${
-                  selectedRoute.mode === mode
-                    ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)] font-medium'
-                    : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-                }`}
+                aria-pressed={selectedRoute.mode === mode}
+                className={`rms-option${selectedRoute.mode === mode ? ' is-active' : ''}`}
                 title={ROUTE_MODE_META[mode].description}
               >
-                <ModeIcon mode={mode} className="w-3 h-3 shrink-0" />
+                <ModeIcon mode={mode} className="rms-mode-icon h-4 w-4" />
                 <span className="truncate">{ROUTE_MODE_META[mode].shortLabel}</span>
               </button>
             ))}
           </div>
 
           {/* Day Picker row */}
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-[var(--ui-text-muted)]">归属天数</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="rms-meta">归属天数</span>
             <select
               value={selectedRoute.day ?? ''}
+              aria-label="归属天数"
               onChange={(e) =>
                 onUpdateRoute(selectedRoute.id, {
                   day: e.target.value ? parseInt(e.target.value, 10) : undefined,
                 })
               }
-              className="bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded-md px-2 py-1 text-[11px] text-[var(--ui-primary)] focus:outline-none focus:border-[var(--ui-primary)]"
+              className="rms-select rms-day-select"
             >
               <option value="">不限天</option>
               {DAY_OPTIONS.map((d) => (
@@ -715,29 +669,29 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
           {/* Public Transit Manual Selection & Customization Panel */}
           {selectedRoute.mode === 'transit' && (
-            <div className="rounded-lg bg-[var(--ui-surface-2)] border border-[var(--ui-border)] p-2 space-y-2">
-              <div className="flex items-center justify-between text-[10px]">
-                <span className="text-[var(--ui-primary)] font-medium">公共交通路线选择与修改</span>
+            <div className="rms-subsection">
+              <div className="rms-subsection-head">
+                <span className="rms-subsection-title">公共交通路线选择与修改</span>
                 {selectedRoute.viaPoints.length === 0 && (
                   <button
                     onClick={() =>
                       onFetchTransitOptions(selectedRoute.id, selectedTransitPref, false)
                     }
                     disabled={selectedRoute.loading}
-                    className="flex items-center gap-1 text-[var(--ui-text-muted)] hover:text-[var(--ui-primary)] disabled:opacity-40 transition"
+                    className="rms-link-btn"
                     title="重新获取可选公共交通方案"
                   >
                     {selectedRoute.loading ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <Loader2 size={14} className="animate-spin" />
                     ) : (
-                      <Search className="w-3 h-3" />
+                      <Search size={14} />
                     )}
                     <span>查候选方案</span>
                   </button>
                 )}
               </div>
 
-              <div className="grid grid-cols-4 gap-1">
+              <div className="rms-transit-prefs">
                 {TRANSIT_PREFS.map((pref) => {
                   const active = selectedTransitPref === pref.id;
                   return (
@@ -745,11 +699,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       key={pref.id}
                       onClick={() => onFetchTransitOptions(selectedRoute.id, pref.id, true)}
                       disabled={selectedRoute.loading}
-                      className={`py-1 rounded text-[10px] border transition ${
-                        active
-                          ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)] font-medium'
-                          : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-                      }`}
+                      aria-pressed={active}
+                      className={`rms-option${active ? ' is-active' : ''}`}
                     >
                       {pref.label}
                     </button>
@@ -758,16 +709,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </div>
 
               {selectedRoute.viaPoints.length > 0 ? (
-                <div className="text-[10px] text-[var(--ui-text-muted)] leading-relaxed">
+                <div className="rms-meta rms-note">
                   已添加 {selectedRoute.viaPoints.length} 个途经控制点（按分段自动衔接）。如需浏览直达候选方案，可先清除途经点。
                 </div>
               ) : selectedRoute.loading ? (
-                <div className="py-2 flex items-center justify-center gap-1.5 text-[11px] text-[var(--ui-text-muted)]">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--ui-primary)]" />
+                <div className="rms-meta flex items-center justify-center gap-2 py-2">
+                  <Loader2 size={16} className="animate-spin text-[var(--ui-primary)]" aria-hidden="true" />
                   <span>正在查询可选公交/地铁方案…</span>
                 </div>
               ) : selectedRoute.transitOptions && selectedRoute.transitOptions.length > 0 ? (
-                <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                <div className="rms-transit-options">
                   {selectedRoute.transitOptions.map((opt) => {
                     const isPicked =
                       selectedRoute.selectedTransitOptionId === opt.id ||
@@ -781,33 +732,29 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => onSelectTransitOption(selectedRoute.id, opt)}
-                        className={`w-full text-left px-2 py-1.5 rounded-md border transition flex items-center justify-between gap-2 ${
-                          isPicked
-                            ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                            : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text)] hover:border-[var(--ui-border)] hover:bg-[var(--ui-surface-2)]'
-                        }`}
+                        aria-pressed={isPicked}
+                        className={`rms-transit-option${isPicked ? ' is-selected' : ''}`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1 flex-wrap">
+                        <div className="rms-transit-option-main">
+                          <div className="rms-transit-option-tags">
                             {modeTags.map((tag) => (
-                              <span
-                                key={tag}
-                                className="text-[9px] px-1 py-0.2 rounded bg-[var(--ui-surface-3)] text-[var(--ui-text)] shrink-0"
-                              >
+                              <span key={tag} className="rms-tag">
                                 {tag}
                               </span>
                             ))}
-                            <span className="text-[11px] font-medium font-mono truncate">
+                            <span className="rms-transit-option-summary">
                               {opt.summary}
                             </span>
                           </div>
-                          <div className="text-[10px] text-[var(--ui-text-muted)] mt-0.5">
+                          <div className="rms-transit-option-meta">
                             约 {opt.durationMin} 分 ·{' '}
                             {opt.transfers === 0 ? '直达' : `换乘 ${opt.transfers} 次`} ·{' '}
                             {formatDistanceCompact(opt.distanceKm)}
                           </div>
                         </div>
-                        {isPicked && <Check className="w-3.5 h-3.5 text-[var(--ui-primary)] shrink-0" />}
+                        {isPicked && (
+                          <Check size={16} className="shrink-0 text-[var(--ui-primary)]" aria-hidden="true" />
+                        )}
                       </button>
                     );
                   })}
@@ -818,44 +765,45 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   onClick={() =>
                     onFetchTransitOptions(selectedRoute.id, selectedTransitPref, false)
                   }
-                  className="w-full py-1.5 rounded-md bg-[var(--ui-surface-2)] hover:bg-[var(--ui-surface-3)] border border-[var(--ui-border)] text-[11px] text-[var(--ui-text)] hover:text-[var(--ui-primary)] transition"
+                  className="rms-btn w-full"
                 >
                   点击查找并手动挑选可选线路方案
                 </button>
               ) : (
-                <div className="text-[10px] text-[var(--ui-text-muted)] leading-relaxed">
+                <div className="rms-meta rms-note">
                   暂无更多实时候选方案，可切换上方偏好，或双击地图路线插入控制点手动改道。
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5 pt-0.5">
-                <span className="text-[10px] text-[var(--ui-text-muted)] shrink-0">线路名</span>
+              <div className="rms-line-row">
+                <span>线路名</span>
                 <input
                   type="text"
                   value={selectedRoute.transitSummary ?? ''}
+                  aria-label="线路名"
                   onChange={(e) =>
                     onUpdateRoute(selectedRoute.id, {
                       transitSummary: e.target.value || undefined,
                     })
                   }
                   placeholder="手动填写线路（如 城巴 260 / 港岛线）"
-                  className="flex-1 min-w-0 bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-2 py-1 text-[11px] text-[var(--ui-text)] placeholder:text-[var(--ui-text-muted)] focus:outline-none focus:border-[var(--ui-primary)]"
+                  className="rms-input"
                 />
               </div>
             </div>
           )}
 
           {selectedRoute.error && (
-            <div className="text-[10px] text-[var(--ui-primary)] bg-[var(--ui-accent-soft)] border border-[var(--ui-primary)] rounded px-2 py-1">
+            <div role="alert" className="rms-inline-error">
               {selectedRoute.error}
             </div>
           )}
 
           {!isArcMode ? (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-[var(--ui-text-muted)]">
+            <div className="rms-range-field">
+              <div className="rms-range-head">
                 <span>单段有机平滑度</span>
-                <span className="font-mono text-[var(--ui-text)]">
+                <span>
                   {Math.round((selectedRoute.smoothness ?? globalSmoothness) * 100)}%
                 </span>
               </div>
@@ -868,14 +816,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 onChange={(e) =>
                   onUpdateRoute(selectedRoute.id, { smoothness: parseFloat(e.target.value) })
                 }
-                className="w-full accent-[var(--ui-primary)]"
+                className="rms-range"
               />
             </div>
           ) : (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-[var(--ui-text-muted)]">
+            <div className="rms-range-field">
+              <div className="rms-range-head">
                 <span>弧度弯曲</span>
-                <span className="font-mono text-[var(--ui-text)]">
+                <span>
                   {(selectedRoute.curveArch ?? (selectedRoute.mode === 'flight' ? 0.24 : 0.16)).toFixed(2)}
                 </span>
               </div>
@@ -888,17 +836,17 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 onChange={(e) =>
                   onUpdateRoute(selectedRoute.id, { curveArch: parseFloat(e.target.value) })
                 }
-                className="w-full accent-sky-400"
+                className="rms-range"
               />
             </div>
           )}
 
-          <div className="flex items-center justify-between text-[11px] text-[var(--ui-text-muted)] pt-0.5">
+          <div className="rms-via-row">
             <span>途径控制点：{selectedRoute.viaPoints.length} 个（双击路线新增）</span>
             {selectedRoute.viaPoints.length > 0 && (
               <button
                 onClick={() => onUpdateRoute(selectedRoute.id, { viaPoints: [] }, !isArcMode)}
-                className="text-[var(--ui-primary)] hover:text-[var(--ui-primary)]"
+                className="rms-link-btn"
               >
                 清除
               </button>
@@ -923,304 +871,283 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           />
         </div>
       ) : (
-        <div className="flex-1 p-2 space-y-1">
+        <div className="rms-leftbar-body">
           {activeTab === 'nodes' ? (
           <>
             {!viewer && nodes.some((n) => !n.id.startsWith('link:')) && (
-              <div className="px-1 pb-1 flex items-center justify-between gap-2">
+              <div className="rms-list-toolbar">
                 <button
                   onClick={onAutoLayoutLabels}
-                  className="flex items-center gap-1 text-[11px] text-[var(--ui-primary)] hover:text-[var(--ui-primary)] transition"
+                  className="rms-link-btn"
                   title="根据路线切线与相邻点自动为全部地名挑选不压线的方位"
                 >
-                  <Wand2 className="w-3 h-3" />
+                  <Wand2 size={15} aria-hidden="true" />
                   <span>标签智能避让</span>
                 </button>
                 {nodes.length > 1 && (
                   <button
                     onClick={onSortNodesByDay}
-                    className="flex items-center gap-1 text-[11px] text-[var(--ui-text-muted)] hover:text-[var(--ui-primary)] transition"
+                    className="rms-link-btn is-muted"
                     title="按天数（Day 1 ~ Day 20）自动排列目的地"
                   >
-                    <ArrowUpDown className="w-3 h-3" />
+                    <ArrowUpDown size={15} aria-hidden="true" />
                     <span>按天排序</span>
                   </button>
                 )}
               </div>
             )}
             {visibleNodes.length === 0 ? (
-              <div className="text-center py-10 px-4 text-xs text-[var(--ui-text-muted)] space-y-2">
-                <Compass className="w-6 h-6 mx-auto text-[var(--ui-text-muted)]" />
-                <p>{focusedDay !== null ? `Day ${focusedDay} 暂无目的地` : '暂无目的地'}</p>
-                <p className="text-[11px] text-[var(--ui-text-muted)]">
+              <div className="rms-empty">
+                <Compass size={24} aria-hidden="true" />
+                <p className="rms-empty-title">{focusedDay !== null ? `Day ${focusedDay} 暂无目的地` : '暂无目的地'}</p>
+                <p className="rms-empty-hint">
                   在地图顶部搜索地铁站 / 景点，或点击底部「打点」落点
                 </p>
               </div>
             ) : (
-              visibleNodes.map((node) => {
-                const selected = node.id === selectedNodeId;
-                const icon = node.icon ?? 'dot';
-                return (
-                  <div
-                    key={node.id}
-                    onClick={() => {
-                      onSelectNode(node.id);
-                      onSelectRoute(null);
-                    }}
-                    onDoubleClick={() => onFlyToNode(node)}
-                    className={`group flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition border ${
-                      selected
-                        ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-text)]'
-                        : 'bg-transparent border-transparent hover:bg-[var(--ui-surface-2)] text-[var(--ui-text)]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {icon === 'dot' ? (
+              <div className="rms-list">
+                {visibleNodes.map((node) => {
+                  const selected = node.id === selectedNodeId;
+                  const icon = node.icon ?? 'dot';
+                  return (
+                    <div
+                      key={node.id}
+                      onClick={() => {
+                        onSelectNode(node.id);
+                        onSelectRoute(null);
+                      }}
+                      onDoubleClick={() => onFlyToNode(node)}
+                      className={`rms-list-row group${selected ? ' is-selected' : ''}`}
+                    >
+                      <div className="rms-row-main">
+                        {icon === 'dot' ? (
+                          <span
+                            className={`shrink-0 rounded-full bg-[var(--ui-primary)] ${
+                              node.tier === 'major' ? 'h-2.5 w-2.5' : 'h-1.5 w-1.5'
+                            }`}
+                          />
+                        ) : (
+                          <span className="shrink-0 text-[var(--ui-text-muted)]">
+                            <NodeKindIcon icon={icon} className="h-4 w-4" />
+                          </span>
+                        )}
                         <span
-                          className={`shrink-0 rounded-full ${
-                            node.tier === 'major'
-                              ? 'w-2.5 h-2.5 bg-[var(--ui-accent-soft)] shadow-[0_0_8px_#f3a845]'
-                              : 'w-1.5 h-1.5 bg-[var(--ui-accent-soft)]'
-                          }`}
-                        />
-                      ) : (
-                        <span className="text-[var(--ui-primary)] shrink-0">
-                          <NodeKindIcon icon={icon} className="w-3 h-3" />
+                          className={`rms-row-title${node.tier === 'major' ? ' is-major' : ''}${node.hideLabel ? ' is-hidden-label' : ''}`}
+                        >
+                          {node.name}
                         </span>
-                      )}
-                      <span
-                        className={`truncate ${
-                          node.tier === 'major'
-                            ? 'text-xs font-medium text-white'
-                            : 'text-xs text-[var(--ui-text)]'
-                        } ${node.hideLabel ? 'opacity-50 line-through' : ''}`}
-                      >
-                        {node.name}
-                      </span>
-                      {node.day && (
-                        <span className="text-[10px] px-1 py-0.2 rounded bg-[var(--ui-surface-3)] text-[var(--ui-text-muted)] shrink-0">
-                          D{node.day}
-                        </span>
-                      )}
-                    </div>
+                        {node.day && (
+                          <span className="rms-tag shrink-0">D{node.day}</span>
+                        )}
+                      </div>
 
-                    <div className="flex items-center gap-1">
-                      {node.id.startsWith('link:') ? (
-                        <LinkReferenceBadge linkId={node.id} linkLabels={linkLabels} />
-                      ) : !viewer && <>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onUpdateNode(
-                            node.id,
-                            { tier: node.tier === 'major' ? 'minor' : 'major' },
-                            true
-                          );
-                        }}
-                        className={`px-1.5 py-0.5 rounded text-[10px] transition ${
-                          node.tier === 'major'
-                            ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-primary)]'
-                            : 'bg-[var(--ui-surface-3)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-                        }`}
-                      >
-                        {node.tier === 'major' ? '主要' : '次要'}
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteNode(node.id);
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-500/20 text-[var(--ui-text-muted)] hover:text-red-300 transition"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                      </>}
+                      <div className="rms-row-tools">
+                        {node.id.startsWith('link:') ? (
+                          <LinkReferenceBadge linkId={node.id} linkLabels={linkLabels} />
+                        ) : !viewer && <>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateNode(
+                              node.id,
+                              { tier: node.tier === 'major' ? 'minor' : 'major' },
+                              true
+                            );
+                          }}
+                          aria-pressed={node.tier === 'major'}
+                          className={`rms-row-action${node.tier === 'major' ? ' is-major' : ''}`}
+                        >
+                          {node.tier === 'major' ? '主要' : '次要'}
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteNode(node.id);
+                          }}
+                          className="rms-icon-btn is-danger rms-hover-actions"
+                          title="删除此目的地"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                        </>}
+                      </div>
                     </div>
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
           </>
           ) : (
           <>
             {!viewer && routes.some((r) => !r.id.startsWith('link:')) && (
-              <div className="px-1 pb-1.5 flex items-center justify-between gap-2">
+              <div className="rms-list-toolbar">
                 <button
                   onClick={onSortRoutesByDay}
-                  className="flex items-center gap-1 text-[11px] text-[var(--ui-primary)] hover:text-[var(--ui-primary)] transition"
+                  className="rms-link-btn"
                   title="按天数与连接顺序自动排列全部路段（也可拖动每段微调顺序）"
                 >
-                  <ArrowUpDown className="w-3 h-3" />
+                  <ArrowUpDown size={15} aria-hidden="true" />
                   <span>按天自动排序</span>
                 </button>
                 <button
                   onClick={onRefetchAllRoutes}
-                  className="flex items-center gap-1 text-[11px] text-[var(--ui-text-muted)] hover:text-[var(--ui-primary)] transition"
+                  className="rms-link-btn is-muted"
                   title="清除路由缓存并重新规划全部路线"
                 >
-                  <RefreshCw className="w-3 h-3" />
+                  <RefreshCw size={15} aria-hidden="true" />
                   <span>重算全部轨迹</span>
                 </button>
               </div>
             )}
             {visibleRoutesWithIndex.length === 0 ? (
-              <div className="text-center py-10 px-4 text-xs text-[var(--ui-text-muted)] space-y-2">
-                <RouteIcon className="w-6 h-6 mx-auto text-[var(--ui-text-muted)]" />
-                <p>{focusedDay !== null ? `Day ${focusedDay} 暂无路线` : '暂无连线'}</p>
-                <p className="text-[11px] text-[var(--ui-text-muted)]">
+              <div className="rms-empty">
+                <RouteIcon size={24} aria-hidden="true" />
+                <p className="rms-empty-title">{focusedDay !== null ? `Day ${focusedDay} 暂无路线` : '暂无连线'}</p>
+                <p className="rms-empty-hint">
                   点击底部「连线」并选择交通方式，依次点击两站即可（支持往返）
                 </p>
               </div>
             ) : (
-              visibleRoutesWithIndex.map(({ edge, origIndex }, listIdx) => {
-                const from = nodeMap.get(edge.fromId);
-                const to = nodeMap.get(edge.toId);
-                const selected = edge.id === selectedRouteId;
-                const distKm = getEdgeDistanceKm(edge, nodeMap);
-                const prevDay =
-                  listIdx > 0 ? visibleRoutesWithIndex[listIdx - 1].edge.day : undefined;
-                const showDayHeader =
-                  (edge.day !== undefined || listIdx > 0) &&
-                  (listIdx === 0 ? edge.day !== undefined : edge.day !== prevDay);
-                const isLink = edge.id.startsWith('link:');
-                const canEdit = !viewer && !isLink;
-                const canReorder = canEdit && focusedDay === null;
-                const isDragging = dragRouteIdx === origIndex;
-                const isDropTarget =
-                  dropTargetIdx === origIndex && dragRouteIdx !== null && dragRouteIdx !== origIndex;
+              <div className="rms-list">
+                {visibleRoutesWithIndex.map(({ edge, origIndex }, listIdx) => {
+                  const from = nodeMap.get(edge.fromId);
+                  const to = nodeMap.get(edge.toId);
+                  const selected = edge.id === selectedRouteId;
+                  const distKm = getEdgeDistanceKm(edge, nodeMap);
+                  const prevDay =
+                    listIdx > 0 ? visibleRoutesWithIndex[listIdx - 1].edge.day : undefined;
+                  const showDayHeader =
+                    (edge.day !== undefined || listIdx > 0) &&
+                    (listIdx === 0 ? edge.day !== undefined : edge.day !== prevDay);
+                  const isLink = edge.id.startsWith('link:');
+                  const canEdit = !viewer && !isLink;
+                  const canReorder = canEdit && focusedDay === null;
+                  const isDragging = dragRouteIdx === origIndex;
+                  const isDropTarget =
+                    dropTargetIdx === origIndex && dragRouteIdx !== null && dragRouteIdx !== origIndex;
 
-                return (
-                  <React.Fragment key={edge.id}>
-                    {showDayHeader && (
-                      <div className="px-2 pt-2 pb-0.5 flex items-center gap-1.5 text-[10px] text-[var(--ui-text-muted)]">
-                        <span className="font-medium text-[var(--ui-primary)]">
-                          {edge.day ? `Day ${edge.day}` : '未分配天数'}
-                        </span>
-                        <div className="flex-1 h-px bg-[var(--ui-surface-3)]" />
-                      </div>
-                    )}
-                    <div
-                      draggable={canReorder}
-                      onDragStart={(e) => {
-                        setDragRouteIdx(origIndex);
-                        e.dataTransfer.effectAllowed = 'move';
-                        e.dataTransfer.setData('text/plain', String(origIndex));
-                      }}
-                      onDragOver={(e) => {
-                        if (!canReorder || dragRouteIdx === null) return;
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = 'move';
-                        if (dropTargetIdx !== origIndex) setDropTargetIdx(origIndex);
-                      }}
-                      onDragLeave={() => {
-                        if (dropTargetIdx === origIndex) setDropTargetIdx(null);
-                      }}
-                      onDrop={(e) => {
-                        if (!canReorder) return;
-                        e.preventDefault();
-                        if (dragRouteIdx !== null && dragRouteIdx !== origIndex) {
-                          onMoveRoute(dragRouteIdx, origIndex);
-                        }
-                        setDragRouteIdx(null);
-                        setDropTargetIdx(null);
-                      }}
-                      onDragEnd={() => {
-                        setDragRouteIdx(null);
-                        setDropTargetIdx(null);
-                      }}
-                      onClick={() => {
-                        onSelectRoute(edge.id);
-                        onSelectNode(null);
-                      }}
-                      className={`group flex items-center justify-between px-1.5 py-2 rounded-lg cursor-pointer transition border ${
-                        selected
-                          ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-text)]'
-                          : 'bg-transparent border-transparent hover:bg-[var(--ui-surface-2)] text-[var(--ui-text)]'
-                      } ${isDragging ? 'opacity-45' : ''} ${
-                        isDropTarget ? 'border-t-2 border-t-[var(--ui-primary)]' : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {canReorder && <span
-                          className="text-[var(--ui-text-muted)] group-hover:text-[var(--ui-text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-                          title="拖动调整路线顺序"
-                        >
-                          <GripVertical className="w-3.5 h-3.5" />
-                        </span>}
-                        {edge.loading ? (
-                          <Loader2 className="w-3.5 h-3.5 text-[var(--ui-primary)] animate-spin shrink-0" />
-                        ) : (
-                          <ModeIcon mode={edge.mode} className="w-3.5 h-3.5 shrink-0" />
-                        )}
-                        <div className="min-w-0">
-                          <div className="text-xs truncate">
-                            {from?.name ?? '?'} → {to?.name ?? '?'}
-                          </div>
-                          <div className="flex items-center gap-1.5 text-[10px] text-[var(--ui-text-muted)] mt-0.5">
-                            {edge.day && (
-                              <span className="text-[var(--ui-primary)] font-medium">D{edge.day}</span>
-                            )}
-                            <span>{formatDistanceCompact(distKm)}</span>
-                            {edge.transitSummary && (
-                              <span className="px-1 rounded bg-[var(--ui-surface-3)] text-[var(--ui-text)] font-mono truncate max-w-[90px]">
-                                {edge.transitSummary}
-                              </span>
-                            )}
+                  return (
+                    <React.Fragment key={edge.id}>
+                      {showDayHeader && (
+                        <div className={`rms-day-header${edge.day ? '' : ' is-unassigned'}`}>
+                          <span>
+                            {edge.day ? `Day ${edge.day}` : '未分配天数'}
+                          </span>
+                          <div className="rms-day-header-line" />
+                        </div>
+                      )}
+                      <div
+                        draggable={canReorder}
+                        onDragStart={(e) => {
+                          setDragRouteIdx(origIndex);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', String(origIndex));
+                        }}
+                        onDragOver={(e) => {
+                          if (!canReorder || dragRouteIdx === null) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dropTargetIdx !== origIndex) setDropTargetIdx(origIndex);
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetIdx === origIndex) setDropTargetIdx(null);
+                        }}
+                        onDrop={(e) => {
+                          if (!canReorder) return;
+                          e.preventDefault();
+                          if (dragRouteIdx !== null && dragRouteIdx !== origIndex) {
+                            onMoveRoute(dragRouteIdx, origIndex);
+                          }
+                          setDragRouteIdx(null);
+                          setDropTargetIdx(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragRouteIdx(null);
+                          setDropTargetIdx(null);
+                        }}
+                        onClick={() => {
+                          onSelectRoute(edge.id);
+                          onSelectNode(null);
+                        }}
+                        className={`rms-list-row rms-route-row group${selected ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}${isDropTarget ? ' is-drop-target' : ''}`}
+                      >
+                        <div className="rms-row-main">
+                          {canReorder && (
+                            <span className="rms-drag-handle" title="拖动调整路线顺序">
+                              <GripVertical size={16} />
+                            </span>
+                          )}
+                          {edge.loading ? (
+                            <Loader2 size={16} className="rms-spinner shrink-0 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <ModeIcon mode={edge.mode} className="rms-mode-icon h-4 w-4" />
+                          )}
+                          <div className="rms-row-text">
+                            <div className="rms-row-title">
+                              {from?.name ?? '?'} → {to?.name ?? '?'}
+                            </div>
+                            <div className="rms-row-meta">
+                              {edge.day && (
+                                <span className="font-medium text-[var(--ui-primary)]">D{edge.day}</span>
+                              )}
+                              <span>{formatDistanceCompact(distKm)}</span>
+                              {edge.transitSummary && (
+                                <span className="rms-tag">
+                                  {edge.transitSummary}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        {canReorder && (
-                          <div
-                            className={`flex flex-col ${
-                              selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                            } transition`}
+                        <div className="rms-row-tools">
+                          {canReorder && (
+                            <div className="rms-reorder rms-hover-actions">
+                              <button
+                                type="button"
+                                disabled={origIndex === 0 || routes[origIndex - 1]?.id.startsWith('link:')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onMoveRoute(origIndex, origIndex - 1);
+                                }}
+                                className="rms-reorder-btn"
+                                title="上移一段"
+                              >
+                                <ChevronUp size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={origIndex === routes.length - 1 || routes[origIndex + 1]?.id.startsWith('link:')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onMoveRoute(origIndex, origIndex + 1);
+                                }}
+                                className="rms-reorder-btn"
+                                title="下移一段"
+                              >
+                                <ChevronDown size={14} />
+                              </button>
+                            </div>
+                          )}
+                          {isLink ? (
+                            <LinkReferenceBadge linkId={edge.id} linkLabels={linkLabels} />
+                          ) : canEdit && <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteRoute(edge.id);
+                            }}
+                            className="rms-icon-btn is-danger rms-hover-actions shrink-0"
+                            title="删除此路段"
                           >
-                            <button
-                              type="button"
-                              disabled={origIndex === 0 || routes[origIndex - 1]?.id.startsWith('link:')}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onMoveRoute(origIndex, origIndex - 1);
-                              }}
-                              className="p-0.5 rounded hover:bg-[var(--ui-surface-3)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] disabled:opacity-25 disabled:pointer-events-none"
-                              title="上移一段"
-                            >
-                              <ChevronUp className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={origIndex === routes.length - 1 || routes[origIndex + 1]?.id.startsWith('link:')}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onMoveRoute(origIndex, origIndex + 1);
-                              }}
-                              className="p-0.5 rounded hover:bg-[var(--ui-surface-3)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] disabled:opacity-25 disabled:pointer-events-none"
-                              title="下移一段"
-                            >
-                              <ChevronDown className="w-3 h-3" />
-                            </button>
-                          </div>
-                        )}
-                        {isLink ? (
-                          <LinkReferenceBadge linkId={edge.id} linkLabels={linkLabels} />
-                        ) : canEdit && <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteRoute(edge.id);
-                          }}
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-500/20 text-[var(--ui-text-muted)] hover:text-red-300 transition shrink-0"
-                          title="删除此路段"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>}
+                            <Trash2 size={16} />
+                          </button>}
+                        </div>
                       </div>
-                    </div>
-                  </React.Fragment>
-                );
-              })
+                    </React.Fragment>
+                  );
+                })}
+              </div>
             )}
           </>
           )}

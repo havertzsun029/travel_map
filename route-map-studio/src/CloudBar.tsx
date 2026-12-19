@@ -270,17 +270,17 @@ export function CloudBar({
     ? (doc.role === 'viewer' ? '只读' : '共享')
     : doc.role === 'owner' ? (doc.collaborative ? '协作' : null) : labels[doc.role];
   const status = (
-    <div className="flex shrink-0 items-center gap-1 text-xs text-[var(--ui-text-muted)]">
+    <div className="rms-cloud-status">
       {accessBadge && (
-        <span className="sr-only rounded-md bg-[var(--ui-surface-2)] px-1.5 py-0.5 sm:not-sr-only"
+        <span className="rms-cloud-badge sr-only sm:not-sr-only"
           title={!doc.shared && doc.role !== 'owner' && doc.inheritedRole
             ? `继承权限：${doc.inheritedRole === 'viewer' ? '只读' : '可编辑'}` : undefined}>
           {accessBadge}
         </span>
       )}
-      <span className="flex items-center gap-1 whitespace-nowrap" role="status"
+      <span className="rms-cloud-state" role="status"
         title={[online ? '' : '同步重连中', session.status, session.message].filter(Boolean).join(' · ')}>
-        <span className="h-1.5 w-1.5 rounded-full" style={{ background: conflict || saveFailed
+        <span className="rms-cloud-dot" style={{ background: conflict || saveFailed
           ? 'var(--ui-danger)' : online && session.status === '已保存' ? 'var(--ui-success)' : 'var(--ui-warning)' }} />
         <span className="sr-only sm:not-sr-only">{online ? session.status : '同步重连中 · ' + session.status}</span>
       </span>
@@ -302,23 +302,23 @@ export function CloudBar({
     <button type="button" className="studio-button tabular-nums max-[409px]:hidden" disabled={syncing || doc.role === 'viewer'}
       title={doc.role === 'viewer' ? tileLabel : `${tileLabel} · 缓存当前视野`}
       aria-label={tileLabel} onClick={handleCacheTiles}>
-      {syncing ? <Loader2 size={13} className="animate-spin" /> : <Database size={13} />}
+      {syncing ? <Loader2 size={16} className="animate-spin" /> : <Database size={16} />}
       <span className="hidden lg:inline">{tileLabel}</span>
     </button>
     <button ref={triggerRef} type="button" className="studio-button" title="项目导航"
       aria-label="项目" aria-expanded={navOpen} aria-controls="project-nav" onClick={toggleNav}>
-      <Layers size={14} /><span className="hidden sm:inline">项目</span>
+      <Layers size={16} /><span className="hidden sm:inline">项目</span>
     </button>
     {canManage && (
       <button type="button" className="studio-button" title="共享项目（成员管理）" aria-label="共享"
         onClick={() => openPanel('members')}>
-        <Users size={14} className="sm:hidden" /><span className="hidden sm:inline">共享</span>
+        <Users size={16} className="sm:hidden" /><span className="hidden sm:inline">共享</span>
       </button>
     )}
     {doc.shared && doc.role === 'owner' && (
       <button type="button" className="studio-button" title="管理成员" aria-label="管理成员"
         onClick={() => openPanel('members')}>
-        <Users size={14} className="sm:hidden" /><span className="hidden sm:inline">成员</span>
+        <Users size={16} className="sm:hidden" /><span className="hidden sm:inline">成员</span>
       </button>
     )}
   </>;

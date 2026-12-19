@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import type { ProjectPreview } from '../cloud';
 import { THEME_PRESETS } from '../presets/mapStyle';
+import './project-cards.css';
 
 type Coordinate = [number, number];
 
@@ -40,22 +41,22 @@ export default function RouteThumbnail({ preview, themeId, title }: {
   title?: string;
 }) {
   const id = useId();
-  const width = 320, height = 200;
+  const width = 320, height = 180;
   const { style, nodes, routes, fit, empty } = layoutPreview(preview, themeId, width, height);
-  return <svg viewBox="0 0 320 200" role="img" aria-label={title ? `${title} · 路线预览` : '路线预览'}
-    className="block aspect-[16/10] w-full">
+  return <svg viewBox="0 0 320 180" role="img" aria-label={title ? `${title} · 路线预览` : '路线预览'}
+    className="rm-route-thumb">
     <defs>
       <pattern id={id + '-grid'} width="20" height="20" patternUnits="userSpaceOnUse">
         <path d="M20 0H0V20" fill="none" stroke={style.labelColor} strokeOpacity=".13" strokeWidth=".7" />
       </pattern>
-      <filter id={id + '-glow'} x="-16" y="-16" width="352" height="232"
+      <filter id={id + '-glow'} x="-16" y="-16" width="352" height="212"
         filterUnits="userSpaceOnUse">
         <feGaussianBlur stdDeviation="2.4" />
       </filter>
     </defs>
     <rect width={width} height={height} fill={style.basemapLandColor} />
     <rect width={width} height={height} fill={`url(#${id}-grid)`} />
-    {empty && <text x="160" y="104" textAnchor="middle" fontSize="12"
+    {empty && <text x="160" y="94" textAnchor="middle" fontSize="12"
       letterSpacing="2" fill={style.labelColor} opacity=".72">空白画布</text>}
     {routes.map((route, index) => {
       const path = route.map(point => fit(point).join(',')).join(' ');

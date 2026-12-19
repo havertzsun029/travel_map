@@ -136,43 +136,40 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const group = GROUPS.find(({ id }) => id === activeGroup);
 
   return (
-    <aside aria-label="编辑工具" className="relative z-40 flex h-full shrink-0">
+    <aside aria-label="编辑工具" className="rms-inspector-shell">
       {group && (
-        <div id="studio-inspector" className="absolute inset-y-0 right-10 flex w-[292px] max-w-[calc(100vw-40px)] flex-col border-l border-[var(--ui-border)] bg-[var(--ui-surface)] md:static">
-          <div className="flex h-[38px] shrink-0 items-center justify-between border-b border-[var(--ui-border)] px-3">
-            <h2 className="text-xs font-semibold">{group.title}</h2>
-            <button className="studio-button studio-icon" title="收起工具" aria-label="收起工具"
-              onClick={() => onChangeGroup(null)}><X size={15} /></button>
+        <div id="studio-inspector" className="rms-panel absolute inset-y-0 right-11 md:static">
+          <div className="rms-panel-head">
+            <h2 className="rms-panel-title">{group.title}</h2>
+            <button className="rms-icon-btn" title="收起工具" aria-label="收起工具"
+              onClick={() => onChangeGroup(null)}><X size={16} aria-hidden="true" /></button>
           </div>
-          <div className="flex-1 space-y-4 overflow-y-auto p-3">
+          <div className="rms-panel-scroll">
             {activeGroup === 'hud' && (
-              <section className="space-y-2.5">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="flex items-center gap-1 text-[11px] text-[var(--ui-text-muted)]">
-                      <Crop className="w-3 h-3" />
+              <section className="rms-section">
+                <div className="rms-field">
+                  <div className="rms-section-head">
+                    <div className="rms-field-label">
+                      <Crop size={16} aria-hidden="true" />
                       <span>裁剪画幅</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => onChangeGroup('typography')}
-                      className="studio-button min-h-6 shrink-0 px-1.5 text-[11px]"
+                      className="rms-btn rms-btn-soft"
                       title="调整字体、站名标签与底图肌理"
                     >
                       <span>排版与底图</span>
-                      <ChevronRight className="h-3 w-3" />
+                      <ChevronRight size={16} aria-hidden="true" />
                     </button>
                   </div>
-                  <div className="grid grid-cols-5 gap-1">
+                  <div className="rms-option-grid grid-cols-5">
                     {RATIOS.map((r) => (
                       <button
                         key={r.id}
                         onClick={() => onChangeStyle({ aspectRatio: r.id })}
-                        className={`py-1.5 rounded text-[11px] border transition ${
-                          styleConfig.aspectRatio === r.id
-                            ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)] font-medium'
-                            : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-                        }`}
+                        aria-pressed={styleConfig.aspectRatio === r.id}
+                        className={`rms-option${styleConfig.aspectRatio === r.id ? ' is-active' : ''}`}
                       >
                         {r.label}
                       </button>
@@ -180,68 +177,60 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ui-text)]">
-                    <LayoutTemplate className="w-3.5 h-3.5 text-[var(--ui-primary)]" />
+                <div className="rms-section-head">
+                  <div className="rms-section-title">
+                    <LayoutTemplate size={16} aria-hidden="true" />
                     <span>角标、图例与极简装饰</span>
                   </div>
                   <button
+                    type="button"
                     onClick={() => onChangeHud({ showPosterHud: !hud.showPosterHud })}
-                    className={`text-[10px] px-2 py-0.5 rounded-full border transition ${
-                      hud.showPosterHud
-                        ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                        : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)]'
-                    }`}
+                    aria-pressed={hud.showPosterHud}
+                    className="rms-toggle-btn"
                   >
                     {hud.showPosterHud ? '显示角标' : '已隐藏'}
                   </button>
                 </div>
 
                 {hud.showPosterHud && (
-                  <div className="space-y-2 bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded-lg p-2.5">
-                    <div className="grid grid-cols-2 gap-1.5">
+                  <div className="rms-fieldset">
+                    <div className="grid gap-2">
                       <input
                         type="text"
                         value={hud.subtitle}
                         onChange={(e) => onChangeHud({ subtitle: e.target.value })}
                         placeholder="副标题（如 HONG KONG）"
-                        className="bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-2 py-1 text-[11px] text-[var(--ui-text)] placeholder:text-[var(--ui-text-muted)] focus:outline-none focus:border-[var(--ui-primary)]"
+                        className="rms-input"
                       />
                       <input
                         type="text"
                         value={hud.dateRange}
                         onChange={(e) => onChangeHud({ dateRange: e.target.value })}
                         placeholder="日期（如 2026.05.01-03）"
-                        className="bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-2 py-1 text-[11px] text-[var(--ui-text)] placeholder:text-[var(--ui-text-muted)] focus:outline-none focus:border-[var(--ui-primary)]"
+                        className="rms-input"
                       />
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <div className="grid grid-cols-4 gap-1 flex-1">
+                    <div className="flex items-center gap-2">
+                      <div className="rms-option-grid flex-1 grid-cols-4">
                         {CORNERS.map((c) => (
                           <button
                             key={c.id}
                             onClick={() => onChangeHud({ corner: c.id })}
-                            className={`py-1 rounded text-[10px] border transition ${
-                              hud.corner === c.id
-                                ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                                : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-                            }`}
+                            aria-pressed={hud.corner === c.id}
+                            className={`rms-option${hud.corner === c.id ? ' is-active' : ''}`}
                           >
                             {c.label}
                           </button>
                         ))}
                       </div>
-                      <div className="flex rounded border border-[var(--ui-border)] overflow-hidden shrink-0">
+                      <div className="rms-seg shrink-0">
                         {(['zh', 'en'] as const).map((lang) => (
                           <button
                             key={lang}
+                            type="button"
+                            aria-pressed={hud.language === lang}
                             onClick={() => onChangeHud({ language: lang })}
-                            className={`px-2 py-1 text-[10px] transition ${
-                              hud.language === lang
-                                ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-primary)]'
-                                : 'bg-[var(--ui-surface-2)] text-[var(--ui-text-muted)]'
-                            }`}
                           >
                             {lang === 'zh' ? '中' : 'EN'}
                           </button>
@@ -250,20 +239,17 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     </div>
 
                     {/* Independent HUD font + Title font size */}
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <span className="text-[10px] text-[var(--ui-text-muted)] shrink-0">角标字体</span>
-                      <div className="grid grid-cols-4 gap-1 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="rms-meta shrink-0">角标字体</span>
+                      <div className="rms-option-grid flex-1 grid-cols-4">
                         {HUD_FONT_OPTIONS.map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
                             title={opt.title}
                             onClick={() => onChangeHud({ hudFont: opt.id })}
-                            className={`py-0.5 rounded text-[10px] border transition ${
-                              activeHudFont === opt.id
-                                ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                                : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-                            }`}
+                            aria-pressed={activeHudFont === opt.id}
+                            className={`rms-option${activeHudFont === opt.id ? ' is-active' : ''}`}
                           >
                             {opt.label}
                           </button>
@@ -271,8 +257,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--ui-text-muted)]">
-                      <span className="shrink-0">标题字号</span>
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
+                        <span>标题字号</span>
+                        <span>{titleFontSize}</span>
+                      </div>
                       <input
                         type="range"
                         min={16}
@@ -280,13 +269,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         step={1}
                         value={titleFontSize}
                         onChange={(e) => onChangeHud({ titleFontSize: parseInt(e.target.value, 10) })}
-                        className="flex-1 accent-[var(--ui-primary)]"
+                        className="rms-range"
                       />
-                      <span className="font-mono text-[var(--ui-text)] w-7 text-right">{titleFontSize}</span>
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-[var(--ui-text-muted)]">
-                      <span>自定义总天数（留空自动）</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rms-meta">自定义总天数（留空自动）</span>
                       <input
                         type="number"
                         min={1}
@@ -298,44 +286,44 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           })
                         }
                         placeholder="自动"
-                        className="w-16 bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-2 py-0.5 text-[11px] text-right text-[var(--ui-text)] placeholder:text-[var(--ui-text-muted)] focus:outline-none focus:border-[var(--ui-primary)]"
+                        className="rms-input rms-num-input"
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1.5 pt-0.5 text-[11px]">
-                      <label className="flex items-center gap-1.5 text-[var(--ui-text)] cursor-pointer">
+                    <div className="rms-check-grid">
+                      <label className="rms-check-inline">
                         <input
                           type="checkbox"
                           checked={hud.showStats}
                           onChange={(e) => onChangeHud({ showStats: e.target.checked })}
-                          className="accent-[var(--ui-primary)]"
+                          className="rms-checkbox"
                         />
                         <span>天数/总里程</span>
                       </label>
-                      <label className="flex items-center gap-1.5 text-[var(--ui-text)] cursor-pointer">
+                      <label className="rms-check-inline">
                         <input
                           type="checkbox"
                           checked={hud.showLegend}
                           onChange={(e) => onChangeHud({ showLegend: e.target.checked })}
-                          className="accent-[var(--ui-primary)]"
+                          className="rms-checkbox"
                         />
                         <span>显示图例</span>
                       </label>
-                      <label className="flex items-center gap-1.5 text-[var(--ui-text)] cursor-pointer">
+                      <label className="rms-check-inline">
                         <input
                           type="checkbox"
                           checked={Boolean(hud.showCoordinates)}
                           onChange={(e) => onChangeHud({ showCoordinates: e.target.checked })}
-                          className="accent-[var(--ui-primary)]"
+                          className="rms-checkbox"
                         />
                         <span>经纬度坐标</span>
                       </label>
-                      <label className="flex items-center gap-1.5 text-[var(--ui-text)] cursor-pointer">
+                      <label className="rms-check-inline">
                         <input
                           type="checkbox"
                           checked={Boolean(hud.showScaleBar)}
                           onChange={(e) => onChangeHud({ showScaleBar: e.target.checked })}
-                          className="accent-[var(--ui-primary)]"
+                          className="rms-checkbox"
                         />
                         <span>极简比例尺</span>
                       </label>
@@ -344,41 +332,41 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 )}
 
                 {/* Clean route visualization toggles */}
-                <div className="grid grid-cols-1 gap-1.5 text-[11px]">
-                  <label className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--ui-surface-2)] border border-[var(--ui-border)] text-[var(--ui-text)] cursor-pointer hover:border-[var(--ui-border)] transition">
+                <div className="rms-check-list">
+                  <label className="rms-check-row">
                     <span>沿途微弱方向箭头（适合环线/往返）</span>
                     <input
                       type="checkbox"
                       checked={Boolean(hud.showDirectionArrows)}
                       onChange={(e) => onChangeHud({ showDirectionArrows: e.target.checked })}
-                      className="accent-[var(--ui-primary)]"
+                      className="rms-checkbox"
                     />
                   </label>
-                  <label className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--ui-surface-2)] border border-[var(--ui-border)] text-[var(--ui-text)] cursor-pointer hover:border-[var(--ui-border)] transition">
+                  <label className="rms-check-row">
                     <span>区分 6 种交通线型（公路/公交/铁路/步行…）</span>
                     <input
                       type="checkbox"
                       checked={hud.differentiateModes}
                       onChange={(e) => onChangeHud({ differentiateModes: e.target.checked })}
-                      className="accent-[var(--ui-primary)]"
+                      className="rms-checkbox"
                     />
                   </label>
-                  <label className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--ui-surface-2)] border border-[var(--ui-border)] text-[var(--ui-text)] cursor-pointer hover:border-[var(--ui-border)] transition">
+                  <label className="rms-check-row">
                     <span>按天数微调路线色阶（20 天独立色板）</span>
                     <input
                       type="checkbox"
                       checked={hud.colorByDay}
                       onChange={(e) => onChangeHud({ colorByDay: e.target.checked })}
-                      className="accent-[var(--ui-primary)]"
+                      className="rms-checkbox"
                     />
                   </label>
-                  <label className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--ui-surface-2)] border border-[var(--ui-border)] text-[var(--ui-text)] cursor-pointer hover:border-[var(--ui-border)] transition">
+                  <label className="rms-check-row">
                     <span>在路线旁显示分段里程 (km)</span>
                     <input
                       type="checkbox"
                       checked={hud.showRouteDistances}
                       onChange={(e) => onChangeHud({ showRouteDistances: e.target.checked })}
-                      className="accent-[var(--ui-primary)]"
+                      className="rms-checkbox"
                     />
                   </label>
                 </div>
@@ -386,25 +374,25 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             )}
             {activeGroup === 'style' && (
               <>
-                <section className="space-y-2 pt-1 border-t border-[var(--ui-border)]">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ui-text)]">
-                      <Palette className="w-3.5 h-3.5 text-[var(--ui-primary)]" />
+                <section className="rms-section">
+                  <div className="rms-section-head">
+                    <div className="rms-section-title">
+                      <Palette size={16} aria-hidden="true" />
                       <span>风格主题</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setSavingTheme((v) => !v)}
-                      className="flex items-center gap-0.5 text-[11px] text-[var(--ui-primary)] hover:text-[var(--ui-primary)] transition"
+                      className="rms-link-btn"
                       title="将当前配色、线宽、光晕与底图样式保存至应用内预设"
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus size={14} aria-hidden="true" />
                       <span>存为预设</span>
                     </button>
                   </div>
 
                   {savingTheme && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       <input
                         type="text"
                         autoFocus
@@ -415,48 +403,42 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           if (e.key === 'Escape') setSavingTheme(false);
                         }}
                         placeholder="输入自定义风格名…"
-                        className="flex-1 min-w-0 bg-[var(--ui-surface-2)] border border-[var(--ui-primary)] rounded-md px-2 py-1 text-[11px] text-[var(--ui-text)] placeholder:text-[var(--ui-text-muted)] focus:outline-none"
+                        className="rms-input flex-1"
                       />
                       <button
                         type="button"
                         onClick={submitNewTheme}
-                        className="px-2.5 py-1 rounded-md bg-[var(--ui-accent-soft)] hover:bg-[var(--ui-accent-soft)] border border-[var(--ui-primary)] text-[var(--ui-primary)] text-[11px] transition shrink-0"
+                        className="rms-btn rms-btn-accent shrink-0"
                       >
                         保存
                       </button>
                     </div>
                   )}
 
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="rms-theme-grid">
                     {THEME_PRESETS.map((theme) => {
                       const active = styleConfig.themeId === theme.id;
                       return (
                         <button
                           key={theme.id}
                           onClick={() => onChangeStyle(theme.patch)}
-                          className={`text-left p-2 rounded-lg border transition ${
-                            active
-                              ? 'bg-[var(--ui-surface-2)] border-[var(--ui-primary)]'
-                              : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] hover:border-[var(--ui-border)]'
-                          }`}
+                          aria-pressed={active}
+                          className={`rms-theme-option${active ? ' is-selected' : ''}`}
                         >
-                          <div className="flex items-center gap-1.5 mb-1">
+                          <div className="rms-theme-main">
                             <span
-                              className="w-3 h-3 rounded-full border border-white/15 shrink-0"
+                              className="rms-swatch"
                               style={{ background: theme.patch.basemapLandColor }}
                             />
                             <span
-                              className="w-3 h-3 rounded-full shrink-0"
-                              style={{
-                                background: theme.patch.routeColor,
-                                boxShadow: `0 0 6px ${theme.patch.routeGlowColor}`,
-                              }}
+                              className="rms-swatch"
+                              style={{ background: theme.patch.routeColor }}
                             />
-                            <span className="text-xs font-medium text-[var(--ui-text)] truncate">
+                            <span className="rms-theme-name">
                               {theme.name}
                             </span>
                           </div>
-                          <div className="text-[10px] text-[var(--ui-text-muted)] truncate">{theme.subtitle}</div>
+                          <div className="rms-theme-sub">{theme.subtitle}</div>
                         </button>
                       );
                     })}
@@ -467,11 +449,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         <div
                           key={ct.id}
                           onClick={() => onChangeStyle({ ...ct.patch, themeId: ct.id })}
-                          className={`group relative text-left p-2 rounded-lg border cursor-pointer transition ${
-                            active
-                              ? 'bg-[var(--ui-surface-2)] border-[var(--ui-primary)]'
-                              : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] hover:border-[var(--ui-border)]'
-                          }`}
+                          className={`rms-theme-option group${active ? ' is-selected' : ''}`}
                         >
                           <button
                             type="button"
@@ -479,41 +457,38 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                               e.stopPropagation();
                               onDeleteCustomTheme(ct.id);
                             }}
-                            className="opacity-0 group-hover:opacity-100 absolute top-1 right-1 p-0.5 rounded bg-[var(--ui-surface-2)] text-[var(--ui-text-muted)] hover:text-red-300 transition"
+                            className="rms-icon-btn is-danger rms-hover-actions"
                             title="删除此自定义风格"
                           >
-                            <X className="w-3 h-3" />
+                            <X size={16} />
                           </button>
-                          <div className="flex items-center gap-1.5 mb-1 pr-3">
+                          <div className="rms-theme-main">
                             <span
-                              className="w-3 h-3 rounded-full border border-white/15 shrink-0"
+                              className="rms-swatch"
                               style={{ background: ct.patch.basemapLandColor ?? '#191919' }}
                             />
                             <span
-                              className="w-3 h-3 rounded-full shrink-0"
-                              style={{
-                                background: ct.patch.routeColor ?? '#F5EBC8',
-                                boxShadow: `0 0 6px ${ct.patch.routeGlowColor ?? '#F0A63E'}`,
-                              }}
+                              className="rms-swatch"
+                              style={{ background: ct.patch.routeColor ?? '#F5EBC8' }}
                             />
-                            <span className="text-xs font-medium text-[var(--ui-text)] truncate">{ct.name}</span>
+                            <span className="rms-theme-name">{ct.name}</span>
                           </div>
-                          <div className="text-[10px] text-[var(--ui-primary)] truncate">自定义预设</div>
+                          <div className="rms-theme-sub is-custom">自定义预设</div>
                         </div>
                       );
                     })}
                   </div>
                 </section>
-                <section className="space-y-3 pt-1 border-t border-[var(--ui-border)]">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ui-text)]">
-                    <Sliders className="w-3.5 h-3.5 text-[var(--ui-primary)]" />
+                <section className="rms-section">
+                  <div className="rms-section-title">
+                    <Sliders size={16} aria-hidden="true" />
                     <span>有机曲线与光效</span>
                   </div>
 
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[var(--ui-text-muted)]">曲线平滑度（钢笔手绘感）</span>
-                      <span className="font-mono text-[var(--ui-primary)]">
+                  <div className="rms-range-field">
+                    <div className="rms-range-head">
+                      <span>曲线平滑度（钢笔手绘感）</span>
+                      <span>
                         {Math.round(styleConfig.smoothness * 100)}%
                       </span>
                     </div>
@@ -524,9 +499,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       step={0.02}
                       value={styleConfig.smoothness}
                       onChange={(e) => onChangeStyle({ smoothness: parseFloat(e.target.value) })}
-                      className="w-full accent-[var(--ui-primary)]"
+                      className="rms-range"
                     />
-                    <div className="flex justify-between text-[10px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-scale">
                       <span>精准轨道/路网</span>
                       <span>城市建议 55%</span>
                       <span>极简弧线</span>
@@ -534,10 +509,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>线宽</span>
-                        <span className="font-mono text-[var(--ui-text)]">
+                        <span>
                           {styleConfig.routeWidth.toFixed(1)}
                         </span>
                       </div>
@@ -548,14 +523,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         step={0.1}
                         value={styleConfig.routeWidth}
                         onChange={(e) => onChangeStyle({ routeWidth: parseFloat(e.target.value) })}
-                        className="w-full accent-[var(--ui-primary)]"
+                        className="rms-range"
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>光晕强度</span>
-                        <span className="font-mono text-[var(--ui-text)]">
+                        <span>
                           {Math.round(styleConfig.routeGlowStrength * 100)}%
                         </span>
                       </div>
@@ -568,29 +543,29 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         onChange={(e) =>
                           onChangeStyle({ routeGlowStrength: parseFloat(e.target.value) })
                         }
-                        className="w-full accent-[var(--ui-primary)]"
+                        className="rms-range"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 pt-0.5">
-                    <label className="flex flex-col gap-1 text-[10px] text-[var(--ui-text-muted)]">
+                  <div className="rms-color-list">
+                    <label className="rms-color-row">
                       <span>路线主色</span>
-                      <div className="flex items-center gap-1.5 bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-1.5 py-1">
+                      <div className="rms-color-box">
                         <input
                           type="color"
                           value={styleConfig.routeColor}
                           onChange={(e) => onChangeStyle({ routeColor: e.target.value })}
-                          className="w-4 h-4 bg-transparent border-0 cursor-pointer"
+                          className="rms-color-swatch"
                         />
-                        <span className="font-mono text-[10px] text-[var(--ui-text)] uppercase">
+                        <span className="rms-color-hex">
                           {styleConfig.routeColor.slice(1, 7)}
                         </span>
                       </div>
                     </label>
-                    <label className="flex flex-col gap-1 text-[10px] text-[var(--ui-text-muted)]">
+                    <label className="rms-color-row">
                       <span>发光色调</span>
-                      <div className="flex items-center gap-1.5 bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-1.5 py-1">
+                      <div className="rms-color-box">
                         <input
                           type="color"
                           value={styleConfig.routeGlowColor}
@@ -600,23 +575,23 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                               nodeGlowColor: e.target.value,
                             })
                           }
-                          className="w-4 h-4 bg-transparent border-0 cursor-pointer"
+                          className="rms-color-swatch"
                         />
-                        <span className="font-mono text-[10px] text-[var(--ui-text)] uppercase">
+                        <span className="rms-color-hex">
                           {styleConfig.routeGlowColor.slice(1, 7)}
                         </span>
                       </div>
                     </label>
-                    <label className="flex flex-col gap-1 text-[10px] text-[var(--ui-text-muted)]">
+                    <label className="rms-color-row">
                       <span>文字颜色</span>
-                      <div className="flex items-center gap-1.5 bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-1.5 py-1">
+                      <div className="rms-color-box">
                         <input
                           type="color"
                           value={styleConfig.labelColor}
                           onChange={(e) => onChangeStyle({ labelColor: e.target.value })}
-                          className="w-4 h-4 bg-transparent border-0 cursor-pointer"
+                          className="rms-color-swatch"
                         />
-                        <span className="font-mono text-[10px] text-[var(--ui-text)] uppercase">
+                        <span className="rms-color-hex">
                           {styleConfig.labelColor.slice(1, 7)}
                         </span>
                       </div>
@@ -627,14 +602,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             )}
             {activeGroup === 'typography' && (
               <>
-                <section className="space-y-3 pt-1 border-t border-[var(--ui-border)]">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ui-text)]">
-                      <Type className="w-3.5 h-3.5 text-[var(--ui-primary)]" />
+                <section className="rms-section">
+                  <div className="rms-section-head">
+                    <div className="rms-section-title">
+                      <Type size={16} aria-hidden="true" />
                       <span>标注与字体</span>
                     </div>
-                    <label className="flex items-center gap-1 text-[11px] text-[var(--ui-primary)] hover:text-[var(--ui-primary)] cursor-pointer transition">
-                      <Upload className="w-3 h-3" />
+                    <label className="rms-upload-label">
+                      <Upload size={16} aria-hidden="true" />
                       <span>导入字体</span>
                       <input
                         type="file"
@@ -649,38 +624,29 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     </label>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="rms-font-list">
                     {FONT_PRESETS.map((fp) => {
                       const active = styleConfig.fontFamily === fp.family;
                       return (
                         <button
                           key={fp.id}
                           onClick={() => onChangeStyle({ fontFamily: fp.family })}
-                          className={`w-full text-left px-2.5 py-2 rounded-lg border transition flex items-center justify-between gap-2 ${
-                            active
-                              ? 'bg-[var(--ui-surface-2)] border-[var(--ui-primary)] text-[var(--ui-text)]'
-                              : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text)] hover:border-[var(--ui-border)]'
-                          }`}
+                          aria-pressed={active}
+                          className={`rms-font-option${active ? ' is-selected' : ''}`}
                         >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`text-[10px] px-1.5 py-0.2 rounded ${
-                                  active
-                                    ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-primary)]'
-                                    : 'bg-[var(--ui-surface-3)] text-[var(--ui-text-muted)]'
-                                }`}
-                              >
+                          <div className="rms-font-main">
+                            <div className="rms-font-head">
+                              <span className="rms-tag">
                                 {fp.langTag}
                               </span>
-                              <span className="text-xs font-medium truncate">{fp.label}</span>
+                              <span className="rms-font-name">{fp.label}</span>
                             </div>
-                            <div className="text-[10px] text-[var(--ui-text-muted)] mt-0.5 truncate">
+                            <div className="rms-font-desc">
                               {fp.description}
                             </div>
                           </div>
                           <span
-                            className="text-sm text-[var(--ui-primary)] shrink-0"
+                            className="rms-font-preview"
                             style={{ fontFamily: `"${fp.family}", serif` }}
                           >
                             {fp.preview}
@@ -695,21 +661,17 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         <div
                           key={fontName}
                           onClick={() => onChangeStyle({ fontFamily: fontName })}
-                          className={`group w-full text-left px-2.5 py-2 rounded-lg border cursor-pointer transition flex items-center justify-between gap-2 ${
-                            active
-                              ? 'bg-[var(--ui-surface-2)] border-[var(--ui-primary)] text-[var(--ui-text)]'
-                              : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text)] hover:border-[var(--ui-border)]'
-                          }`}
+                          className={`rms-font-option group${active ? ' is-selected' : ''}`}
                         >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-sky-400/20 text-sky-200 shrink-0">
-                              自定义
-                            </span>
-                            <span className="text-xs font-medium truncate">{fontName}</span>
+                          <div className="rms-font-main">
+                            <div className="rms-font-head">
+                              <span className="rms-tag">自定义</span>
+                              <span className="rms-font-name">{fontName}</span>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex shrink-0 items-center gap-1">
                             <span
-                              className="text-sm text-[var(--ui-primary)]"
+                              className="rms-font-preview"
                               style={{ fontFamily: `"${fontName}", serif` }}
                             >
                               Aa 旅
@@ -720,10 +682,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                 e.stopPropagation();
                                 onRemoveCustomFont(fontName);
                               }}
-                              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--ui-surface-3)] text-[var(--ui-text-muted)] hover:text-red-300 transition"
+                              className="rms-icon-btn is-danger rms-hover-actions"
                               title="移除此自定义字体"
                             >
-                              <X className="w-3 h-3" />
+                              <X size={16} />
                             </button>
                           </div>
                         </div>
@@ -732,10 +694,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>主要字号</span>
-                        <span className="font-mono text-[var(--ui-text)]">{styleConfig.majorFontSize}px</span>
+                        <span>{styleConfig.majorFontSize}px</span>
                       </div>
                       <input
                         type="range"
@@ -744,14 +706,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         step={1}
                         value={styleConfig.majorFontSize}
                         onChange={(e) => onChangeStyle({ majorFontSize: parseInt(e.target.value, 10) })}
-                        className="w-full accent-[var(--ui-primary)]"
+                        className="rms-range"
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>次要字号</span>
-                        <span className="font-mono text-[var(--ui-text)]">{styleConfig.minorFontSize}px</span>
+                        <span>{styleConfig.minorFontSize}px</span>
                       </div>
                       <input
                         type="range"
@@ -760,14 +722,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         step={1}
                         value={styleConfig.minorFontSize}
                         onChange={(e) => onChangeStyle({ minorFontSize: parseInt(e.target.value, 10) })}
-                        className="w-full accent-[var(--ui-primary)]"
+                        className="rms-range"
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>主要光点</span>
-                        <span className="font-mono text-[var(--ui-text)]">
+                        <span>
                           {styleConfig.majorDotRadius.toFixed(1)}
                         </span>
                       </div>
@@ -778,14 +740,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         step={0.2}
                         value={styleConfig.majorDotRadius}
                         onChange={(e) => onChangeStyle({ majorDotRadius: parseFloat(e.target.value) })}
-                        className="w-full accent-[var(--ui-primary)]"
+                        className="rms-range"
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>次要光点</span>
-                        <span className="font-mono text-[var(--ui-text)]">
+                        <span>
                           {styleConfig.minorDotRadius.toFixed(1)}
                         </span>
                       </div>
@@ -796,22 +758,22 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         step={0.2}
                         value={styleConfig.minorDotRadius}
                         onChange={(e) => onChangeStyle({ minorDotRadius: parseFloat(e.target.value) })}
-                        className="w-full accent-[var(--ui-primary)]"
+                        className="rms-range"
                       />
                     </div>
                   </div>
                 </section>
-                <section className="space-y-3 pt-1 border-t border-[var(--ui-border)]">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ui-text)]">
-                    <MapIcon className="w-3.5 h-3.5 text-[var(--ui-primary)]" />
+                <section className="rms-section">
+                  <div className="rms-section-title">
+                    <MapIcon size={16} aria-hidden="true" />
                     <span>底图肌理</span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[10px] text-[var(--ui-text-muted)]">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>路网</span>
-                        <span className="font-mono text-[var(--ui-text)]">
+                        <span>
                           {Math.round(styleConfig.basemapRoadOpacity * 100)}%
                         </span>
                       </div>
@@ -824,14 +786,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         onChange={(e) =>
                           onChangeStyle({ basemapRoadOpacity: parseFloat(e.target.value) })
                         }
-                        className="w-full accent-[var(--ui-primary)]"
+                        className="rms-range"
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[10px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>铁轨/地铁</span>
-                        <span className="font-mono text-[var(--ui-text)]">
+                        <span>
                           {Math.round((styleConfig.basemapRailOpacity ?? 0.65) * 100)}%
                         </span>
                       </div>
@@ -844,14 +806,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         onChange={(e) =>
                           onChangeStyle({ basemapRailOpacity: parseFloat(e.target.value) })
                         }
-                        className="w-full accent-emerald-300"
+                        className="rms-range"
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[10px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>海岸线</span>
-                        <span className="font-mono text-[var(--ui-text)]">
+                        <span>
                           {Math.round((styleConfig.basemapCoastlineOpacity ?? 0.45) * 100)}%
                         </span>
                       </div>
@@ -864,14 +826,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         onChange={(e) =>
                           onChangeStyle({ basemapCoastlineOpacity: parseFloat(e.target.value) })
                         }
-                        className="w-full accent-sky-300"
+                        className="rms-range"
                       />
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[10px] text-[var(--ui-text-muted)]">
+                    <div className="rms-range-field">
+                      <div className="rms-range-head">
                         <span>边界线</span>
-                        <span className="font-mono text-[var(--ui-text)]">
+                        <span>
                           {Math.round(styleConfig.basemapBoundaryOpacity * 100)}%
                         </span>
                       </div>
@@ -884,78 +846,73 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         onChange={(e) =>
                           onChangeStyle({ basemapBoundaryOpacity: parseFloat(e.target.value) })
                         }
-                        className="w-full accent-[var(--ui-primary)]"
+                        className="rms-range"
                       />
                     </div>
                   </div>
 
                   {/* Basemap Land & Water color pickers */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="flex items-center justify-between bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-2 py-1 text-[10px] text-[var(--ui-text-muted)]">
+                  <div className="rms-color-list">
+                    <label className="rms-color-row">
                       <span>陆地底色</span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="rms-color-box">
                         <input
                           type="color"
                           value={styleConfig.basemapLandColor}
                           onChange={(e) => onChangeStyle({ basemapLandColor: e.target.value })}
-                          className="w-4 h-4 bg-transparent border-0 cursor-pointer"
+                          className="rms-color-swatch"
                         />
-                        <span className="font-mono text-[var(--ui-text)] uppercase">
+                        <span className="rms-color-hex">
                           {styleConfig.basemapLandColor.slice(1, 7)}
                         </span>
                       </div>
                     </label>
-                    <label className="flex items-center justify-between bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-2 py-1 text-[10px] text-[var(--ui-text-muted)]">
+                    <label className="rms-color-row">
                       <span>水体底色</span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="rms-color-box">
                         <input
                           type="color"
                           value={styleConfig.basemapWaterColor}
                           onChange={(e) => onChangeStyle({ basemapWaterColor: e.target.value })}
-                          className="w-4 h-4 bg-transparent border-0 cursor-pointer"
+                          className="rms-color-swatch"
                         />
-                        <span className="font-mono text-[var(--ui-text)] uppercase">
+                        <span className="rms-color-hex">
                           {styleConfig.basemapWaterColor.slice(1, 7)}
                         </span>
                       </div>
                     </label>
                   </div>
 
-                  <div className="rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface-2)] overflow-hidden">
+                  <div className="rms-disclosure">
                     <button
                       onClick={() => setShowMapboxConfig((v) => !v)}
-                      className="w-full flex items-center justify-between px-2.5 py-2 text-[11px] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] transition"
+                      aria-expanded={showMapboxConfig}
+                      className="rms-disclosure-btn"
                     >
-                      <span className="flex items-center gap-1.5">
-                        <KeyRound className="w-3 h-3 text-[var(--ui-text-muted)]" />
+                      <span>
+                        <KeyRound size={16} aria-hidden="true" />
                         <span>
                           底图源：{styleConfig.basemapProvider === 'mapbox' ? 'Mapbox' : 'OpenFreeMap（免费）'}
                         </span>
                       </span>
-                      <span className="text-[10px] text-[var(--ui-text-muted)]">
+                      <span className="rms-disclosure-state">
                         {showMapboxConfig ? '收起' : '配置'}
                       </span>
                     </button>
                     {showMapboxConfig && (
-                      <div className="px-2.5 pb-2.5 space-y-2 border-t border-[var(--ui-border)] pt-2">
-                        <div className="grid grid-cols-2 gap-1">
+                      <div className="rms-disclosure-body">
+                        <div className="rms-option-grid grid-cols-2">
                           <button
                             onClick={() => onChangeStyle({ basemapProvider: 'openfreemap' })}
-                            className={`py-1 rounded text-[11px] border transition ${
-                              styleConfig.basemapProvider === 'openfreemap'
-                                ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                                : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)]'
-                            }`}
+                            aria-pressed={styleConfig.basemapProvider === 'openfreemap'}
+                            className={`rms-option${styleConfig.basemapProvider === 'openfreemap' ? ' is-active' : ''}`}
                           >
                             OpenFreeMap
                           </button>
                           <button
                             onClick={() => onChangeStyle({ basemapProvider: 'mapbox' })}
-                            className={`py-1 rounded text-[11px] border transition ${
-                              styleConfig.basemapProvider === 'mapbox'
-                                ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                                : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)]'
-                            }`}
+                            aria-pressed={styleConfig.basemapProvider === 'mapbox'}
+                            className={`rms-option${styleConfig.basemapProvider === 'mapbox' ? ' is-active' : ''}`}
                           >
                             Mapbox Token
                           </button>
@@ -966,7 +923,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                             value={styleConfig.mapboxToken}
                             onChange={(e) => onChangeStyle({ mapboxToken: e.target.value })}
                             placeholder="粘贴你的 pk.eyJ1... Token"
-                            className="w-full bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded px-2 py-1.5 text-[11px] text-[var(--ui-text)] placeholder:text-[var(--ui-text-muted)] focus:outline-none focus:border-[var(--ui-primary)]"
+                            className="rms-input"
                           />
                         )}
                       </div>
@@ -976,24 +933,21 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </>
             )}
             {activeGroup === 'export' && (
-              <div className="p-3.5 border-t border-[var(--ui-border)] bg-[var(--ui-surface)] space-y-2.5">
-                <div className="flex items-center justify-between text-[11px] text-[var(--ui-text-muted)]">
-                  <div className="flex items-center gap-1.5">
+              <div className="rms-export">
+                <div className="rms-export-scale">
+                  <div className="rms-export-scale-label">
                     <span>PNG 倍率</span>
-                    <span className="font-mono text-[10px] text-[var(--ui-text-muted)]">
+                    <span className="rms-export-dim">
                       {outW} × {outH}
                     </span>
                   </div>
-                  <div className="flex gap-1">
+                  <div className="rms-export-scale-btns">
                     {[2, 3, 4].map((s) => (
                       <button
                         key={s}
                         onClick={() => setPngScale(s)}
-                        className={`px-2 py-0.5 rounded text-[11px] border transition ${
-                          pngScale === s
-                            ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
-                            : 'bg-[var(--ui-surface-2)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
-                        }`}
+                        aria-pressed={pngScale === s}
+                        className={`rms-option${pngScale === s ? ' is-active' : ''}`}
                       >
                         {s}x
                       </button>
@@ -1004,35 +958,35 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <button
                   onClick={handlePng}
                   disabled={exportingPng}
-                  className="w-full py-2.5 rounded-lg bg-gradient-to-r from-amber-200 to-amber-300 hover:from-amber-100 hover:to-amber-200 text-[var(--ui-text-muted)] font-medium text-xs flex items-center justify-center gap-2 shadow-lg shadow-amber-500/10 transition disabled:opacity-60"
+                  className="rms-btn rms-btn-primary rms-export-primary"
                 >
                   {exportingPng ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 size={16} className="animate-spin" aria-hidden="true" />
                   ) : (
-                    <Download className="w-4 h-4" />
+                    <Download size={16} aria-hidden="true" />
                   )}
                   <span>{exportingPng ? '正在渲染高清底图…' : '导出超清 PNG 成品图'}</span>
                 </button>
 
-                <div className="space-y-1.5">
+                <div className="grid gap-3">
                   <button
                     onClick={handleSvg}
                     disabled={exportingSvg}
-                    className="w-full py-2 rounded-lg bg-[var(--ui-surface-2)] hover:bg-[var(--ui-surface-3)] border border-[var(--ui-border)] text-[var(--ui-text)] text-xs font-medium flex items-center justify-center gap-2 transition disabled:opacity-60"
+                    className="rms-btn rms-btn-soft rms-export-secondary"
                   >
                     {exportingSvg ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 size={16} className="animate-spin" aria-hidden="true" />
                     ) : (
-                      <FileCode2 className="w-3.5 h-3.5 text-[var(--ui-primary)]" />
+                      <FileCode2 size={16} aria-hidden="true" />
                     )}
                     <span>导出分层 SVG（Figma / AI）</span>
                   </button>
-                  <label className="flex items-center justify-center gap-1.5 text-[11px] text-[var(--ui-text-muted)] cursor-pointer">
+                  <label className="rms-export-note">
                     <input
                       type="checkbox"
                       checked={svgIncludeBasemap}
                       onChange={(e) => setSvgIncludeBasemap(e.target.checked)}
-                      className="accent-[var(--ui-primary)] rounded"
+                      className="rms-checkbox"
                     />
                     <span>SVG 内嵌暗色底图图层</span>
                   </label>
@@ -1042,15 +996,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           </div>
         </div>
       )}
-      <nav aria-label="工具分组" className="flex w-10 shrink-0 flex-col items-stretch border-l border-[var(--ui-border)] bg-[var(--ui-surface)]">
+      <nav aria-label="工具分组" className="rms-rail">
         {GROUPS.map(({ id, title, Icon }) => {
           const active = id === activeGroup;
           return (
-            <button key={id} title={title} aria-label={title} aria-expanded={active}
-              onClick={() => onChangeGroup(active ? null : id)}
-              className="relative grid h-10 w-full shrink-0 place-items-center text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-2)] hover:text-[var(--ui-text)] aria-expanded:bg-[var(--ui-accent-soft)] aria-expanded:text-[var(--ui-primary)]">
-              {active && <span className="absolute inset-y-2 left-0 w-0.5 rounded-r bg-[var(--ui-primary)]" />}
-              <Icon size={17} />
+            <button key={id} type="button" title={title} aria-label={title} aria-expanded={active}
+              onClick={() => onChangeGroup(active ? null : id)}>
+              <Icon size={16} aria-hidden="true" />
             </button>
           );
         })}

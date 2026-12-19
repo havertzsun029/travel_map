@@ -596,7 +596,7 @@ export default function CoverShowcase({ onAuthenticated }: { onAuthenticated: ()
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const dark = theme === 'dark';
-  const inputClass = 'mt-1.5 w-full rounded-md border border-[var(--ui-border-strong)] bg-[var(--ui-surface-2)] px-3 py-2.5 text-sm outline-none focus:ring-1 focus:ring-[var(--ui-primary)]';
+  const inputClass = 'mt-2 h-[42px] w-full min-w-0 rounded-md border border-[var(--ui-border-strong)] bg-[var(--ui-surface-2)] px-3 text-sm leading-5 text-[var(--ui-text)] outline-none transition-colors duration-150 placeholder:text-[var(--ui-text-muted)] hover:bg-[var(--ui-surface-3)] focus:border-[var(--ui-primary)] focus:bg-[var(--ui-surface)] focus:ring-2 focus:ring-[var(--ui-accent-soft)] motion-reduce:transition-none';
 
   useEffect(() => {
     let active = true;
@@ -627,78 +627,87 @@ export default function CoverShowcase({ onAuthenticated }: { onAuthenticated: ()
     }
   }
 
-  return <main lang="zh-CN" className="relative h-[100dvh] w-full overflow-hidden bg-[var(--ui-bg)] font-ui text-[var(--ui-text)]"
-    style={{ fontFamily: chineseFont }}>
+  return <main lang="zh-CN" className="relative h-[100dvh] w-full overflow-hidden bg-[var(--ui-bg)] font-ui text-[var(--ui-text)]">
     <CoverMap cover={cover} theme={theme} />
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0"
-      style={{ background: dark
-        ? 'linear-gradient(90deg, rgba(16,18,22,0.97) 0%, rgba(16,18,22,0.91) 34%, rgba(16,18,22,0.28) 58%, rgba(16,18,22,0.04) 82%)'
-        : 'linear-gradient(90deg, rgba(244,245,248,0.98) 0%, rgba(244,245,248,0.93) 34%, rgba(244,245,248,0.28) 58%, rgba(244,245,248,0.02) 82%)' }} />
-    <div aria-hidden="true"
-      className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[var(--ui-bg)] via-[var(--ui-glass)] to-transparent md:hidden" />
-
-    <div className="relative flex h-full flex-col overflow-y-auto px-5 sm:px-9 xl:px-14">
-      <header className="flex shrink-0 items-center justify-between gap-3 py-5 sm:py-7">
-        <div className="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[.19em]">
-          <span className="h-2.5 w-2.5 shrink-0 bg-[var(--ui-text)]" /> RouteMap Studio
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="hidden rounded-full border border-[var(--ui-border-strong)] bg-[var(--ui-glass)] px-3 py-1.5 text-xs sm:inline">
-            {cover.title}
+    <div className="relative flex h-full w-full flex-col overflow-x-hidden overflow-y-auto border-[var(--ui-border)] bg-[var(--ui-glass)] backdrop-blur-sm md:w-[36vw] md:min-w-[320px] md:max-w-[440px] md:border-r md:bg-[var(--ui-surface)] md:backdrop-blur-none">
+      <header className="flex shrink-0 items-center justify-between gap-4 px-5 py-5 sm:px-8">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--ui-text)] text-[var(--ui-bg)]">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <path d="M3.25 11.25 6.25 8.5l2.5 1.5 4-4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              <circle cx="3.25" cy="11.25" r="1.4" fill="currentColor" />
+              <circle cx="12.75" cy="5.5" r="1.4" fill="currentColor" />
+            </svg>
           </span>
-          <button type="button" className="studio-button h-9 w-9 border border-[var(--ui-border-strong)] bg-[var(--ui-glass)]"
-            onClick={toggleTheme} aria-label={dark ? '切换日间主题' : '切换夜间主题'}>
-            {dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
-          </button>
+          <span className="truncate text-[15px] font-semibold leading-5 tracking-[-0.01em]">RouteMap Studio</span>
         </div>
+        <button type="button"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--ui-text-muted)] transition-colors duration-150 hover:bg-[var(--ui-surface-2)] hover:text-[var(--ui-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)] motion-reduce:transition-none"
+          onClick={toggleTheme} aria-label={dark ? '切换日间主题' : '切换夜间主题'}>
+          {dark ? <Sun size={16} strokeWidth={1.7} aria-hidden="true" /> : <Moon size={16} strokeWidth={1.7} aria-hidden="true" />}
+        </button>
       </header>
 
-      <section className="my-auto w-full max-w-[400px] self-center py-6 md:max-w-[min(max(320px,36vw),400px)] md:self-start">
-        <p className="mb-3 text-[10px] font-semibold tracking-[.23em] text-[var(--ui-text-muted)]">PERSONAL CARTOGRAPHY WORKSPACE</p>
-        <h1 className="whitespace-nowrap font-ui text-[30px] font-semibold leading-[1.26] tracking-tight sm:text-[34px]"
-          style={{ fontFamily: chineseFont }}>
-          将走过的轨迹，<br />雕琢成可收藏的地图
-        </h1>
-        <p className="mt-3 text-sm leading-relaxed text-[var(--ui-text-muted)]">规划行程、记录沿途站点，与旅伴一起绘制旅行地图。</p>
+      <section className="flex w-full flex-1 flex-col justify-center px-5 py-8 sm:px-8">
+        <div className="w-full max-w-[400px]">
+          <div className="mb-6">
+            <h1 className="text-lg font-semibold leading-6 tracking-[-0.01em]">{signup ? '开始使用' : '欢迎回来'}</h1>
+            <p className="mt-1 text-[13px] leading-[18px] text-[var(--ui-text-muted)]">
+              {signup ? '保存并同步你的地图项目。' : '继续你的地图项目。'}
+            </p>
+          </div>
 
-        <div className="mt-6 flex gap-6 border-b border-[var(--ui-border-strong)]" aria-label="账号操作">
-          {[false, true].map(mode => <button key={String(mode)} type="button" aria-pressed={signup === mode}
-            disabled={busy} onClick={() => { setSignup(mode); setError(''); }}
-            className={`border-b-2 pb-2 text-sm ${signup === mode
-              ? 'border-[var(--ui-primary)] font-semibold' : 'border-transparent text-[var(--ui-text-muted)]'}`}>
-            {mode ? '创建账号' : '登录工作台'}
-          </button>)}
+          <div className="mb-5 grid grid-cols-2 gap-1 rounded-md bg-[var(--ui-surface-2)] p-1" aria-label="账号操作">
+            {[false, true].map(mode => <button key={String(mode)} type="button" aria-pressed={signup === mode}
+              disabled={busy} onClick={() => { setSignup(mode); setError(''); }}
+              className={`inline-flex h-9 items-center justify-center rounded-md px-3 text-sm font-medium leading-5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)] disabled:opacity-50 motion-reduce:transition-none ${signup === mode
+                ? 'bg-[var(--ui-accent-soft)] text-[var(--ui-text)]'
+                : 'text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'}`}>
+              {mode ? '创建账号' : '登录工作台'}
+            </button>)}
+          </div>
+
+          <form onSubmit={authenticate} className="grid gap-4">
+            <label className="block text-sm font-medium leading-5">用户名
+              <input className={inputClass} name="username" autoComplete="username" required
+                minLength={2} maxLength={32} placeholder="输入用户名" />
+            </label>
+            <label className="block text-sm font-medium leading-5">密码
+              <input key={String(signup)} className={inputClass} name="password" type="password" required
+                autoComplete={signup ? 'new-password' : 'current-password'}
+                minLength={8} maxLength={128} placeholder="至少 8 位" />
+            </label>
+            {error && <p role="alert" className="border-l-2 border-[var(--ui-danger)] bg-[var(--ui-danger-soft)] px-3 py-2 text-[13px] font-medium leading-[18px] text-[var(--ui-text)]">{error}</p>}
+            <button disabled={busy}
+              className="mt-1 inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-md bg-[var(--ui-primary)] px-4 text-sm font-medium leading-5 text-[var(--ui-primary-fg)] transition-colors duration-150 hover:bg-[var(--ui-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--ui-surface)] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none">
+              {busy ? '正在提交…' : signup ? '创建账号并进入' : '进入工作台'}
+              <ArrowRight size={16} strokeWidth={1.7} aria-hidden="true" />
+            </button>
+          </form>
+          {signup && <p className="mt-4 text-[13px] leading-[18px] tabular-nums text-[var(--ui-text-muted)]">新账号含 2.0 GB 云端空间</p>}
         </div>
-        <form onSubmit={authenticate} className="mt-4 grid gap-3">
-          <label className="text-xs font-medium">用户名
-            <input className={inputClass} name="username" autoComplete="username" required
-              minLength={2} maxLength={32} placeholder="输入用户名" />
-          </label>
-          <label className="text-xs font-medium">密码
-            <input key={String(signup)} className={inputClass} name="password" type="password" required
-              autoComplete={signup ? 'new-password' : 'current-password'}
-              minLength={8} maxLength={128} placeholder="至少 8 位" />
-          </label>
-          {error && <p role="alert" className="rounded-md bg-[var(--ui-danger-soft)] p-2 text-xs text-[var(--ui-danger)]">{error}</p>}
-          <button disabled={busy} className="flex items-center justify-center gap-2 rounded-md bg-[var(--ui-primary)] px-3 py-2.5 text-sm font-semibold text-[var(--ui-primary-fg)] hover:bg-[var(--ui-primary-hover)] disabled:opacity-50">
-            {busy ? '正在提交…' : signup ? '创建账号并进入' : '进入工作台'}<ArrowRight size={15} aria-hidden="true" />
-          </button>
-        </form>
-        <p className="mt-4 text-xs tabular-nums text-[var(--ui-text-muted)]">新用户默认 2.0 GB 云端空间 · 自动离线底图缓存</p>
       </section>
 
-      <footer className="flex shrink-0 flex-wrap-reverse items-center justify-between gap-x-4 gap-y-2 pb-4 pt-3 sm:pb-6">
-        <div className="flex flex-wrap gap-x-2 text-[10px] text-[var(--ui-text-muted)]">
-          <a className="hover:underline" href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
-          <a className="hover:underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
-        </div>
-        <div aria-label="路线图例" className="ml-auto flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-full border border-[var(--ui-border-strong)] bg-[var(--ui-glass)] px-3 py-2 text-xs backdrop-blur-md sm:gap-x-4">
-          {legend.map(({ mode, label }) => <span key={mode} className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className={`w-4 border-t-2 ${mode === 'walk' ? 'border-dashed' : 'border-solid'}`}
-              style={{ borderColor: lineStyles[theme][mode].color }} />{label}
-          </span>)}
-          <span aria-hidden="true" className="h-3 w-px bg-[var(--ui-border-strong)]" />
-          <span className="whitespace-nowrap text-[10px] tabular-nums text-[var(--ui-text-muted)]">{cover.coords_label}</span>
+      <footer className="shrink-0 border-t border-[var(--ui-border)] px-5 py-4 sm:px-8">
+        <div className="flex flex-col gap-2 text-[13px] leading-[18px]">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <p className="min-w-0 font-medium text-[var(--ui-text)]">{cover.title}</p>
+            <div aria-label="路线图例" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[var(--ui-text-muted)]">
+              {legend.map(({ mode, label }) => <span key={mode} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span aria-hidden="true" className={`w-4 border-t-2 ${mode === 'walk' ? 'border-dashed' : 'border-solid'}`}
+                  style={{ borderColor: lineStyles[theme][mode].color }} />{label}
+              </span>)}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[var(--ui-text-muted)]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <a className="rounded-sm transition-colors duration-150 hover:text-[var(--ui-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)] motion-reduce:transition-none"
+                href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
+              <a className="rounded-sm transition-colors duration-150 hover:text-[var(--ui-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)] motion-reduce:transition-none"
+                href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
+            </div>
+            <span className="whitespace-nowrap tabular-nums">{cover.coords_label}</span>
+          </div>
         </div>
       </footer>
     </div>

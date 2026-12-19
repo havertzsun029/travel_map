@@ -10,7 +10,6 @@ import {
 import {
   CalendarDays,
   Check,
-  Circle,
   Loader2,
   LocateFixed,
   MapPin,
@@ -294,8 +293,8 @@ function VisitRow({
         onClick={() => onToggle(visit)}
       >
         {visit.done
-          ? <Check size={12} aria-hidden="true" />
-          : <Circle size={11} aria-hidden="true" />}
+          ? <Check size={15} aria-hidden="true" />
+          : null}
       </button>
 
       <div className="vp-row-body">
@@ -308,7 +307,7 @@ function VisitRow({
             className={`vp-meta-item${brokenNode ? ' is-broken' : node ? '' : ' is-empty'}`}
             title={brokenNode ? '地点已移除' : node?.name ?? '未关联地点'}
           >
-            <MapPin size={10} aria-hidden="true" />
+            <MapPin size={14} aria-hidden="true" />
             <span>{brokenNode ? '地点已移除' : node?.name ?? '未关联地点'}</span>
           </span>
           {outsideSchedule && <span className="vp-badge-warn">超出项目日程</span>}
@@ -327,7 +326,7 @@ function VisitRow({
           disabled={!node}
           onClick={() => { if (node) onLocate(node); }}
         >
-          <LocateFixed size={13} aria-hidden="true" />
+          <LocateFixed size={16} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -337,7 +336,7 @@ function VisitRow({
           disabled={readOnly || busy}
           onClick={() => onEdit(visit)}
         >
-          <Pencil size={12} aria-hidden="true" />
+          <Pencil size={16} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -347,7 +346,7 @@ function VisitRow({
           disabled={readOnly || busy}
           onClick={() => onDelete(visit)}
         >
-          <Trash2 size={12} aria-hidden="true" />
+          <Trash2 size={16} aria-hidden="true" />
         </button>
       </div>
     </li>
@@ -554,8 +553,8 @@ function VisitEditorDialog({
       <div className="vp-dialog-head">
         <h2 id={titleId}>
           {mode === 'create'
-            ? <Plus size={14} aria-hidden="true" />
-            : <Pencil size={13} aria-hidden="true" />}
+            ? <Plus size={16} aria-hidden="true" />
+            : <Pencil size={16} aria-hidden="true" />}
           {mode === 'create' ? '新建活动' : '编辑活动'}
         </h2>
         <button
@@ -566,7 +565,7 @@ function VisitEditorDialog({
           disabled={saving}
           onClick={requestClose}
         >
-          <X size={15} aria-hidden="true" />
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
 
@@ -776,7 +775,7 @@ function VisitEditorDialog({
             disabled={saving || readOnly || conflict}
           >
             {saving
-              ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+              ? <Loader2 size={16} className="animate-spin" aria-hidden="true" />
               : null}
             {saving ? '保存中…' : '保存'}
           </button>
@@ -869,7 +868,7 @@ function DeleteVisitDialog({
     >
       <div className="vp-dialog-head">
         <h2 id={titleId}>
-          <Trash2 size={13} aria-hidden="true" />删除活动
+          <Trash2 size={16} aria-hidden="true" />删除活动
         </h2>
         <button
           type="button"
@@ -879,7 +878,7 @@ function DeleteVisitDialog({
           disabled={saving}
           onClick={() => { if (!saving) onClose(); }}
         >
-          <X size={15} aria-hidden="true" />
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
       <div className="vp-confirm-body">
@@ -924,8 +923,8 @@ function DeleteVisitDialog({
             onClick={() => void confirm()}
           >
             {saving
-              ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-              : <Trash2 size={12} aria-hidden="true" />}
+              ? <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+              : <Trash2 size={16} aria-hidden="true" />}
             {saving ? '删除中…' : '确认删除'}
           </button>
         </div>
@@ -947,7 +946,7 @@ export default function VisitPlanner({
 }: VisitPlannerProps) {
   const mountedRef = useMountedRef();
   const seqRef = useRef(0);
-  const busyRef = useRef(false);
+  const busyIdsRef = useRef<Set<string>>(new Set<string>());
   const editorKeyRef = useRef(0);
   const [visits, setVisits] = useState<Visit[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -956,7 +955,7 @@ export default function VisitPlanner({
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [filter, setFilter] = useState<'all' | 'node'>('all');
-  const [rowBusy, setRowBusy] = useState(false);
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set<string>());
   const [editor, setEditor] = useState<{
     key: number;
     mode: 'create' | 'edit';
@@ -1272,7 +1271,7 @@ export default function VisitPlanner({
   }
 
   function openCreate() {
-    if (effectiveReadOnly || busyRef.current) return;
+    if (effectiveReadOnly) return;
     const defaultNodeId = selectedNodeId && validNodeIds.has(selectedNodeId) ? selectedNodeId : '';
     const start = startDate && isRealDate(startDate) ? startDate : '';
     setNotice('');
@@ -1293,7 +1292,7 @@ export default function VisitPlanner({
   }
 
   function openEdit(visit: Visit) {
-    if (effectiveReadOnly || busyRef.current) return;
+    if (effectiveReadOnly) return;
     setNotice('');
     setActionError('');
     setEditor({
@@ -1307,16 +1306,16 @@ export default function VisitPlanner({
   }
 
   function openDelete(visit: Visit) {
-    if (effectiveReadOnly || busyRef.current) return;
+    if (effectiveReadOnly) return;
     setNotice('');
     setActionError('');
     setDeleteTarget(visit);
   }
 
   async function toggleDone(visit: Visit) {
-    if (effectiveReadOnly || busyRef.current) return;
-    busyRef.current = true;
-    setRowBusy(true);
+    if (effectiveReadOnly || busyIdsRef.current.has(visit.id)) return;
+    busyIdsRef.current.add(visit.id);
+    setBusyIds(new Set(busyIdsRef.current));
     setActionError('');
     setNotice('');
     try {
@@ -1344,8 +1343,8 @@ export default function VisitPlanner({
     } catch (err) {
       if (mountedRef.current) setActionError(problem(err));
     } finally {
-      busyRef.current = false;
-      if (mountedRef.current) setRowBusy(false);
+      busyIdsRef.current.delete(visit.id);
+      if (mountedRef.current) setBusyIds(new Set(busyIdsRef.current));
     }
   }
 
@@ -1379,10 +1378,10 @@ export default function VisitPlanner({
           type="button"
           className="vp-add"
           aria-label="添加活动"
-          disabled={effectiveReadOnly || rowBusy}
+          disabled={effectiveReadOnly}
           onClick={openCreate}
         >
-          <Plus size={13} aria-hidden="true" />
+          <Plus size={16} aria-hidden="true" />
           <span>添加活动</span>
         </button>
       </div>
@@ -1426,7 +1425,7 @@ export default function VisitPlanner({
               disabled={loading}
               onClick={retryLoad}
             >
-              <RefreshCw size={11} className={loading ? 'animate-spin' : undefined} aria-hidden="true" />
+              <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} aria-hidden="true" />
               重试
             </button>
           </div>
@@ -1466,13 +1465,9 @@ export default function VisitPlanner({
           </div>
         )}
 
-        {!accessDenied && notice && (
-          <p role="status" className="vp-banner is-notice">{notice}</p>
-        )}
-
         {!accessDenied && loading && visits === null && (
           <p className="vp-loading" role="status">
-            <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+            <Loader2 size={16} className="animate-spin" aria-hidden="true" />
             正在加载日程…
           </p>
         )}
@@ -1496,7 +1491,7 @@ export default function VisitPlanner({
             aria-label={group.date ?? '未定日期'}
           >
             <div className="vp-group-head">
-              {group.date && <CalendarDays size={11} aria-hidden="true" />}
+              {group.date && <CalendarDays size={15} aria-hidden="true" />}
               <span className="vp-group-date">{group.date ?? '未定日期'}</span>
               <span className="vp-group-count">{group.items.length} 项</span>
             </div>
@@ -1515,7 +1510,7 @@ export default function VisitPlanner({
                     brokenNode={brokenNode}
                     outsideSchedule={outsideSchedule}
                     readOnly={effectiveReadOnly}
-                    busy={rowBusy}
+                    busy={busyIds.has(visit.id)}
                     onLocate={onLocate}
                     onToggle={(item) => void toggleDone(item)}
                     onEdit={openEdit}
@@ -1531,6 +1526,12 @@ export default function VisitPlanner({
           <p className="vp-footnote">完成状态不计入个人足迹</p>
         )}
       </div>
+
+      {!accessDenied && (
+        <div className="vp-status-region" role="status" aria-live="polite" aria-atomic="true">
+          {notice && <p className="vp-toast">{notice}</p>}
+        </div>
+      )}
 
       {editor && !accessDenied && (
         <VisitEditorDialog

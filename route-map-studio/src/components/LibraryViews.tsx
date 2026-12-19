@@ -250,7 +250,7 @@ function RoleBadge({ role }: { role: InvitationRole }) {
 function DateRange({ startDate, endDate }: { startDate: string; endDate: string | null }) {
   return (
     <span className="lv-date">
-      <Calendar size={12} aria-hidden="true" />
+      <Calendar size={16} strokeWidth={1.7} aria-hidden="true" />
       <time dateTime={startDate}>{startDate}</time>
       {endDate && endDate !== startDate ? (
         <>
@@ -367,14 +367,14 @@ function TimelineView({
       aria-label={`打开 ${title}`}
     >
       {openingId === id
-        ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-        : <ExternalLink size={12} aria-hidden="true" />}
+        ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+        : <ExternalLink size={16} strokeWidth={1.7} aria-hidden="true" />}
       打开
     </button>
   );
 
   return (
-    <div className="library-views">
+    <div className="library-views lv-wrap">
       {actionError && (
         <div role="alert" className="lv-banner lv-banner-error">
           <span>{actionError}</span>
@@ -393,13 +393,18 @@ function TimelineView({
           disabled={refreshing}
           onClick={() => void manualRefresh()}
         >
-          <RefreshCw size={13} className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+          <RefreshCw
+            size={16}
+            strokeWidth={1.7}
+            className={refreshing ? 'animate-spin' : undefined}
+            aria-hidden="true"
+          />
         </button>
       </div>
 
       {loadingLibrary ? (
         <p className="lv-loading" role="status">
-          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+          <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
           正在加载行程…
         </p>
       ) : timeline.datedCount === 0 && timeline.undated.length === 0 ? (
@@ -419,8 +424,8 @@ function TimelineView({
                       <li key={item.project.id} className="lv-row">
                         <div className="lv-row-main">
                           <div className="lv-row-title-line">
-                            <PhaseBadge phase={item.phase} />
                             <h3 className="lv-item-title">{item.title}</h3>
+                            <PhaseBadge phase={item.phase} />
                           </div>
                           <p className="lv-meta">
                             <DateRange startDate={item.startDate} endDate={item.endDate} />
@@ -447,8 +452,8 @@ function TimelineView({
                   <li key={item.project.id} className="lv-row">
                     <div className="lv-row-main">
                       <div className="lv-row-title-line">
-                        <PhaseBadge phase={item.phase} />
                         <h3 className="lv-item-title">{item.title}</h3>
+                        <PhaseBadge phase={item.phase} />
                       </div>
                       <p className="lv-meta">
                         {item.path ? `上级：${item.path}` : '尚未填写行程日期'}
@@ -604,7 +609,7 @@ function StatsView({
   const busyRefresh = refreshing || syncRefreshing;
 
   return (
-    <div className="library-views">
+    <div className="library-views lv-wrap">
       {actionError && (
         <div role="alert" className="lv-banner lv-banner-error">
           <span>{actionError}</span>
@@ -619,7 +624,12 @@ function StatsView({
             disabled={busyRefresh}
             onClick={() => void manualRefresh()}
           >
-            <RefreshCw size={12} className={busyRefresh ? 'animate-spin' : undefined} aria-hidden="true" />
+            <RefreshCw
+              size={16}
+              strokeWidth={1.7}
+              className={busyRefresh ? 'animate-spin' : undefined}
+              aria-hidden="true"
+            />
             重试
           </button>
         </div>
@@ -628,7 +638,7 @@ function StatsView({
       <section className="lv-section">
         <div className="lv-section-head">
           <h2 className="lv-section-title">
-            <Footprints size={14} aria-hidden="true" />已确认足迹
+            <Footprints size={16} strokeWidth={1.7} aria-hidden="true" />已确认足迹
           </h2>
           <span className="lv-section-note">只统计主动确认</span>
           <button
@@ -639,13 +649,18 @@ function StatsView({
             disabled={busyRefresh}
             onClick={() => void manualRefresh()}
           >
-            <RefreshCw size={13} className={busyRefresh ? 'animate-spin' : undefined} aria-hidden="true" />
+            <RefreshCw
+              size={16}
+              strokeWidth={1.7}
+              className={busyRefresh ? 'animate-spin' : undefined}
+              aria-hidden="true"
+            />
           </button>
         </div>
 
         {data === null && !error && (
           <p className="lv-loading" role="status">
-            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
             正在加载足迹统计…
           </p>
         )}
@@ -698,8 +713,8 @@ function StatsView({
                         aria-label={`打开 ${row.title}`}
                       >
                         {openingId === row.id
-                          ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                          : <ExternalLink size={12} aria-hidden="true" />}
+                          ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+                          : <ExternalLink size={16} strokeWidth={1.7} aria-hidden="true" />}
                         打开
                       </button>
                     </div>
@@ -851,7 +866,7 @@ function WishesView({ liveTick }: { liveTick: number }) {
   const busyRefresh = refreshing || saving;
 
   return (
-    <div className="library-views">
+    <div className="library-views lv-wrap">
       {notice && <p role="status" className="lv-banner lv-banner-notice">{notice}</p>}
       {actionError && (
         <div role="alert" className="lv-banner lv-banner-error">
@@ -890,7 +905,7 @@ function WishesView({ liveTick }: { liveTick: number }) {
             className="lv-btn lv-btn-primary"
             disabled={saving || !wishName.trim() || wishNote.length > 500}
           >
-            <Plus size={13} aria-hidden="true" />添加
+            <Plus size={16} strokeWidth={1.7} aria-hidden="true" />添加
           </button>
         </form>
         {formError && <p role="alert" className="lv-inline-error">{formError}</p>}
@@ -899,7 +914,7 @@ function WishesView({ liveTick }: { liveTick: number }) {
       <section className="lv-section">
         <div className="lv-section-head">
           <h2 className="lv-section-title">
-            <Star size={14} aria-hidden="true" />我的愿望地点
+            <Star size={16} strokeWidth={1.7} aria-hidden="true" />我的愿望地点
             <span className="lv-count">{data?.length ?? 0}</span>
           </h2>
           <span className="lv-section-note">仅自己可见</span>
@@ -911,7 +926,12 @@ function WishesView({ liveTick }: { liveTick: number }) {
             disabled={busyRefresh}
             onClick={() => void refresh()}
           >
-            <RefreshCw size={13} className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+            <RefreshCw
+              size={16}
+              strokeWidth={1.7}
+              className={refreshing ? 'animate-spin' : undefined}
+              aria-hidden="true"
+            />
           </button>
         </div>
 
@@ -924,14 +944,19 @@ function WishesView({ liveTick }: { liveTick: number }) {
               disabled={busyRefresh}
               onClick={() => void refresh()}
             >
-              <RefreshCw size={12} className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+              <RefreshCw
+                size={16}
+                strokeWidth={1.7}
+                className={refreshing ? 'animate-spin' : undefined}
+                aria-hidden="true"
+              />
               重试
             </button>
           </div>
         )}
         {data === null && !error && (
           <p className="lv-loading" role="status">
-            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
             正在加载愿望地点…
           </p>
         )}
@@ -979,7 +1004,7 @@ function WishesView({ liveTick }: { liveTick: number }) {
                         className="lv-btn lv-btn-primary"
                         disabled={saving || !editName.trim() || editNote.length > 500}
                       >
-                        <Check size={12} aria-hidden="true" />保存
+                        <Check size={16} strokeWidth={1.7} aria-hidden="true" />保存
                       </button>
                       <button
                         type="button"
@@ -990,7 +1015,7 @@ function WishesView({ liveTick }: { liveTick: number }) {
                           setEditError('');
                         }}
                       >
-                        <X size={12} aria-hidden="true" />取消
+                        <X size={16} strokeWidth={1.7} aria-hidden="true" />取消
                       </button>
                     </div>
                   </form>
@@ -998,7 +1023,7 @@ function WishesView({ liveTick }: { liveTick: number }) {
                   <>
                     <div className="lv-row-main">
                       <div className="lv-row-title-line">
-                        <Star size={13} aria-hidden="true" className="lv-muted-icon" />
+                        <Star size={16} strokeWidth={1.7} aria-hidden="true" className="lv-muted-icon" />
                         <h3 className="lv-item-title">{wish.name}</h3>
                       </div>
                       {wish.note
@@ -1013,7 +1038,7 @@ function WishesView({ liveTick }: { liveTick: number }) {
                         aria-label={`编辑 ${wish.name}`}
                         onClick={() => startEdit(wish)}
                       >
-                        <Pencil size={12} aria-hidden="true" />编辑
+                        <Pencil size={16} strokeWidth={1.7} aria-hidden="true" />编辑
                       </button>
                       {confirmDeleteId === wish.id ? (
                         <>
@@ -1024,8 +1049,8 @@ function WishesView({ liveTick }: { liveTick: number }) {
                             onClick={() => void deleteWish(wish.id)}
                           >
                             {saving
-                              ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                              : <Check size={12} aria-hidden="true" />}
+                              ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+                              : <Check size={16} strokeWidth={1.7} aria-hidden="true" />}
                             确认删除
                           </button>
                           <button
@@ -1034,7 +1059,7 @@ function WishesView({ liveTick }: { liveTick: number }) {
                             disabled={saving}
                             onClick={() => setConfirmDeleteId(null)}
                           >
-                            <X size={12} aria-hidden="true" />取消
+                            <X size={16} strokeWidth={1.7} aria-hidden="true" />取消
                           </button>
                         </>
                       ) : (
@@ -1049,7 +1074,7 @@ function WishesView({ liveTick }: { liveTick: number }) {
                             setNotice('');
                           }}
                         >
-                          <Trash2 size={12} aria-hidden="true" />删除
+                          <Trash2 size={16} strokeWidth={1.7} aria-hidden="true" />删除
                         </button>
                       )}
                     </div>
@@ -1196,7 +1221,7 @@ function InvitesView({
   const busyRefresh = refreshing || saving;
 
   return (
-    <div className="library-views">
+    <div className="library-views lv-wrap">
       {notice && <p role="status" className="lv-banner lv-banner-notice">{notice}</p>}
       {actionError && (
         <div role="alert" className="lv-banner lv-banner-error">
@@ -1207,7 +1232,7 @@ function InvitesView({
       <section className="lv-section">
         <div className="lv-section-head">
           <h2 className="lv-section-title">
-            <Mail size={14} aria-hidden="true" />收到的邀请
+            <Mail size={16} strokeWidth={1.7} aria-hidden="true" />收到的邀请
             <span className="lv-count">{data?.incoming.length ?? 0}</span>
           </h2>
           <button
@@ -1218,7 +1243,12 @@ function InvitesView({
             disabled={busyRefresh}
             onClick={() => void manualRefresh()}
           >
-            <RefreshCw size={13} className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+            <RefreshCw
+              size={16}
+              strokeWidth={1.7}
+              className={refreshing ? 'animate-spin' : undefined}
+              aria-hidden="true"
+            />
           </button>
         </div>
         <p className="lv-desc">接受前不会获得项目访问权限。</p>
@@ -1232,14 +1262,19 @@ function InvitesView({
               disabled={busyRefresh}
               onClick={() => void refresh()}
             >
-              <RefreshCw size={12} className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+              <RefreshCw
+                size={16}
+                strokeWidth={1.7}
+                className={refreshing ? 'animate-spin' : undefined}
+                aria-hidden="true"
+              />
               重试
             </button>
           </div>
         )}
         {data === null && !error && (
           <p className="lv-loading" role="status">
-            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
             正在加载项目邀请…
           </p>
         )}
@@ -1267,8 +1302,8 @@ function InvitesView({
                     onClick={() => void respond(invitation, 'accept')}
                   >
                     {pending === `${invitation.id}:accept`
-                      ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                      : <Check size={12} aria-hidden="true" />}
+                      ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+                      : <Check size={16} strokeWidth={1.7} aria-hidden="true" />}
                     接受
                   </button>
                   <button
@@ -1278,8 +1313,8 @@ function InvitesView({
                     onClick={() => void respond(invitation, 'decline')}
                   >
                     {pending === `${invitation.id}:decline`
-                      ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                      : <X size={12} aria-hidden="true" />}
+                      ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+                      : <X size={16} strokeWidth={1.7} aria-hidden="true" />}
                     拒绝
                   </button>
                 </div>
@@ -1292,7 +1327,7 @@ function InvitesView({
       <section className="lv-section">
         <div className="lv-section-head">
           <h2 className="lv-section-title">
-            <Send size={14} aria-hidden="true" />发出的邀请
+            <Send size={16} strokeWidth={1.7} aria-hidden="true" />发出的邀请
             <span className="lv-count">{data?.outgoing.length ?? 0}</span>
           </h2>
         </div>
@@ -1346,7 +1381,7 @@ function InvitesView({
             className="lv-btn lv-btn-primary"
             disabled={saving || !effectiveProject || !username.trim()}
           >
-            <Send size={12} aria-hidden="true" />发送邀请
+            <Send size={16} strokeWidth={1.7} aria-hidden="true" />发送邀请
           </button>
         </form>
         {!ownedProjects.length && (
@@ -1383,8 +1418,8 @@ function InvitesView({
                     onClick={() => void respond(invitation, 'cancel')}
                   >
                     {pending === `${invitation.id}:cancel`
-                      ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                      : <X size={12} aria-hidden="true" />}
+                      ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+                      : <X size={16} strokeWidth={1.7} aria-hidden="true" />}
                     取消邀请
                   </button>
                 </div>
@@ -1615,7 +1650,7 @@ function ReferencesView({
   }
 
   return (
-    <div className="library-views">
+    <div className="library-views lv-wrap">
       {notice && <p role="status" className="lv-banner lv-banner-notice">{notice}</p>}
       {actionError && (
         <div role="alert" className="lv-banner lv-banner-error">
@@ -1625,7 +1660,7 @@ function ReferencesView({
 
       {loadingLibrary ? (
         <p className="lv-loading" role="status">
-          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+          <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
           正在加载项目引用…
         </p>
       ) : (
@@ -1633,7 +1668,7 @@ function ReferencesView({
           <section className="lv-section">
             <div className="lv-section-head">
               <h2 className="lv-section-title">
-                <Link2 size={14} aria-hidden="true" />可见项目引用
+                <Link2 size={16} strokeWidth={1.7} aria-hidden="true" />可见项目引用
                 <span className="lv-count">{referenceRows.length}</span>
               </h2>
               <button
@@ -1644,7 +1679,12 @@ function ReferencesView({
                 disabled={busyRefresh}
                 onClick={() => void manualRefresh()}
               >
-                <RefreshCw size={13} className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+                <RefreshCw
+                  size={16}
+                  strokeWidth={1.7}
+                  className={refreshing ? 'animate-spin' : undefined}
+                  aria-hidden="true"
+                />
               </button>
             </div>
             <p className="lv-desc">仅列出双方都可见的引用，引用方与来源均可打开。</p>
@@ -1662,35 +1702,39 @@ function ReferencesView({
                     <li key={row.key} className="lv-row">
                       <div className="lv-row-main">
                         <div className="lv-ref-pair">
-                          <span className="lv-ref-side">引用方</span>
-                          <button
-                            type="button"
-                            className="lv-title-button"
-                            disabled={openingKey !== null}
-                            title={ownerLabel}
-                            onClick={() => void openProject(row.owner.id, ownerKey)}
-                            aria-label={`打开引用方项目 ${ownerLabel}`}
-                          >
-                            <span>{ownerLabel}</span>
-                            {openingKey === ownerKey
-                              ? <Loader2 size={11} className="animate-spin" aria-hidden="true" />
-                              : <ExternalLink size={11} aria-hidden="true" />}
-                          </button>
+                          <div className="lv-ref-end">
+                            <span className="lv-ref-side">引用方</span>
+                            <button
+                              type="button"
+                              className="lv-title-button"
+                              disabled={openingKey !== null}
+                              title={ownerLabel}
+                              onClick={() => void openProject(row.owner.id, ownerKey)}
+                              aria-label={`打开引用方项目 ${ownerLabel}`}
+                            >
+                              <span>{ownerLabel}</span>
+                              {openingKey === ownerKey
+                                ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+                                : <ExternalLink size={16} strokeWidth={1.7} aria-hidden="true" />}
+                            </button>
+                          </div>
                           <span className="lv-ref-arrow" aria-hidden="true">→</span>
-                          <span className="lv-ref-side">来源</span>
-                          <button
-                            type="button"
-                            className="lv-title-button"
-                            disabled={openingKey !== null}
-                            title={sourceLabel}
-                            onClick={() => void openProject(row.source.id, sourceKey)}
-                            aria-label={`打开来源项目 ${sourceLabel}`}
-                          >
-                            <span>{sourceLabel}</span>
-                            {openingKey === sourceKey
-                              ? <Loader2 size={11} className="animate-spin" aria-hidden="true" />
-                              : <ExternalLink size={11} aria-hidden="true" />}
-                          </button>
+                          <div className="lv-ref-end">
+                            <span className="lv-ref-side">来源</span>
+                            <button
+                              type="button"
+                              className="lv-title-button"
+                              disabled={openingKey !== null}
+                              title={sourceLabel}
+                              onClick={() => void openProject(row.source.id, sourceKey)}
+                              aria-label={`打开来源项目 ${sourceLabel}`}
+                            >
+                              <span>{sourceLabel}</span>
+                              {openingKey === sourceKey
+                                ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+                                : <ExternalLink size={16} strokeWidth={1.7} aria-hidden="true" />}
+                            </button>
+                          </div>
                         </div>
                       </div>
                       {row.owner.role === 'owner' && (
@@ -1705,8 +1749,8 @@ function ReferencesView({
                                 onClick={() => void removeReference(row.owner.id, row.source.id)}
                               >
                                 {saving
-                                  ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                                  : <Check size={12} aria-hidden="true" />}
+                                  ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+                                  : <Check size={16} strokeWidth={1.7} aria-hidden="true" />}
                                 确认仅移除引用
                               </button>
                               <button
@@ -1715,7 +1759,7 @@ function ReferencesView({
                                 disabled={saving}
                                 onClick={() => setConfirmRemove(null)}
                               >
-                                <X size={12} aria-hidden="true" />取消
+                                <X size={16} strokeWidth={1.7} aria-hidden="true" />取消
                               </button>
                             </>
                           ) : (
@@ -1730,7 +1774,7 @@ function ReferencesView({
                                 setActionError('');
                               }}
                             >
-                              <X size={12} aria-hidden="true" />移除引用
+                              <X size={16} strokeWidth={1.7} aria-hidden="true" />移除引用
                             </button>
                           )}
                         </div>
@@ -1748,7 +1792,7 @@ function ReferencesView({
           <section className="lv-section">
             <div className="lv-section-head">
               <h2 className="lv-section-title">
-                <Link2 size={14} aria-hidden="true" />添加引用
+                <Link2 size={16} strokeWidth={1.7} aria-hidden="true" />添加引用
               </h2>
             </div>
 
@@ -1795,7 +1839,7 @@ function ReferencesView({
                   className="lv-btn lv-btn-primary"
                   disabled={saving || !effectiveTarget || !effectiveSource}
                 >
-                  <Plus size={12} aria-hidden="true" />添加引用
+                  <Plus size={16} strokeWidth={1.7} aria-hidden="true" />添加引用
                 </button>
               </form>
             )}

@@ -3,7 +3,7 @@ import App from './App';
 import { api, ApiError, EditorSession, setToken, token, type CloudDoc, type Library } from './cloud';
 import { createBlankProject, createHongKongSample } from './presets/samples';
 import CoverShowcase from './components/CoverShowcase';
-import Dashboard from './components/Dashboard';
+import Dashboard, { type WorkbenchMemory } from './components/Dashboard';
 import { withProjectPreviews } from './components/projectTree';
 import { useUiTheme } from './theme';
 import './workspace.css';
@@ -54,6 +54,7 @@ export default function Workspace() {
   const [backTitle, setBackTitle] = useState<string>();
   const historyRef = useRef<HistoryEntry[]>([]);
   const openRef = useRef<(id?: string, fromBack?: boolean, tool?: WorkspaceTool) => Promise<void>>();
+  const workbenchMemory = useRef<WorkbenchMemory | null>(null);
 
   const refreshList = useCallback(async () => {
     const version = ++listVersion.current;
@@ -80,6 +81,7 @@ export default function Workspace() {
     ++listVersion.current;
     ++navVersion.current;
     closeEditor();
+    workbenchMemory.current = null;
     setToken();
     setLibrary({ username: '', projects: [] });
     setLoggedIn(false);
@@ -291,5 +293,6 @@ export default function Workspace() {
     onClearError={() => setError('')} onRefresh={refreshList} onOpenProject={open}
     onCreateTool={(id, tool) => open(id, false, tool)}
     onCreateBlank={() => create('blank')} onCreateSample={() => create('hk')} onLogout={logout}
-    onOpenFootprints={() => { setError(''); setFootprintsOpen(true); }} />;
+    onOpenFootprints={() => { setError(''); setFootprintsOpen(true); }}
+    workbenchMemory={workbenchMemory} />;
 }

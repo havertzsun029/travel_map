@@ -283,7 +283,7 @@ export default function FootprintsView({
 
   return (
     <div className="studio-editor footprints-view flex h-[100dvh] w-screen flex-col overflow-hidden bg-[var(--ui-bg)] font-ui text-[var(--ui-text)]">
-      <header className="fp-topbar flex h-11 shrink-0 items-center justify-between gap-1 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] px-1 sm:gap-2 sm:px-2">
+      <header className="fp-topbar flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1">
           <button
             type="button"
@@ -292,7 +292,7 @@ export default function FootprintsView({
             aria-label="回到工作台"
             onClick={onBack}
           >
-            <ArrowLeft size={16} />
+            <ArrowLeft size={16} strokeWidth={1.7} aria-hidden="true" />
           </button>
           {hasProjects && (
             <>
@@ -305,36 +305,33 @@ export default function FootprintsView({
                 aria-controls="footprints-layers"
                 onClick={() => setSidebarOpen((value) => !value)}
               >
-                <PanelLeft size={16} />
+                <PanelLeft size={16} strokeWidth={1.7} aria-hidden="true" />
               </button>
-              <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--ui-border-strong)]" />
+              <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-[var(--ui-border)]" />
             </>
           )}
-          <span className="hidden shrink-0 items-center gap-1.5 text-xs font-semibold sm:inline-flex">
-            <Footprints size={15} />
-            全球足迹
+          <span className="fp-title inline-flex min-w-0 items-center gap-2">
+            <Footprints size={16} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+            <span className="truncate">全球足迹</span>
           </span>
-          <span className="truncate text-xs font-semibold sm:hidden">全球足迹</span>
-          {hasProjects && (
-            <div className="hidden min-w-0 items-center gap-2 text-[11px] text-[var(--ui-text-muted)] lg:flex">
-              <span className="truncate tabular-nums" title="已确认项目 · 唯一地点（按来源节点）· 路线数">
-                {stats.projectCount} 个项目 · {stats.placeCount} 个地点 · {stats.routeCount} 段路线
+          {hasProjects && refreshing && (
+            <Loader2
+              size={16}
+              strokeWidth={1.7}
+              className="shrink-0 animate-spin text-[var(--ui-text-muted)]"
+              aria-label="正在刷新"
+            />
+          )}
+          {hasProjects && selectedProject && (
+            <div className="hidden min-w-0 items-center gap-2 text-sm text-[var(--ui-text-muted)] md:flex">
+              <span className="shrink-0" aria-hidden="true">/</span>
+              <span className="max-w-[14rem] truncate" title={selectedProject.title}>
+                {selectedProject.title}
               </span>
-              {refreshing && (
-                <Loader2 size={12} className="shrink-0 animate-spin" aria-label="正在刷新" />
-              )}
-              {selectedProject && (
-                <>
-                  <span className="shrink-0 text-[var(--ui-text-subtle)]">/</span>
-                  <span className="max-w-[10rem] truncate" title={selectedProject.title}>
-                    {selectedProject.title}
-                  </span>
-                </>
-              )}
             </div>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             className="studio-button"
@@ -343,7 +340,9 @@ export default function FootprintsView({
             disabled={!selectedProject || Boolean(openingSource)}
             onClick={() => void handleOpenSource()}
           >
-            {openingSource ? <Loader2 size={13} className="animate-spin" /> : <ExternalLink size={13} />}
+            {openingSource
+              ? <Loader2 size={16} strokeWidth={1.7} className="animate-spin" aria-hidden="true" />
+              : <ExternalLink size={16} strokeWidth={1.7} aria-hidden="true" />}
             <span className="hidden md:inline">打开来源</span>
           </button>
           <button
@@ -354,7 +353,7 @@ export default function FootprintsView({
             disabled={!hasProjects}
             onClick={focusAll}
           >
-            <Maximize2 size={14} />
+            <Maximize2 size={16} strokeWidth={1.7} aria-hidden="true" />
             <span className="hidden sm:inline">适配全部</span>
           </button>
           <button
@@ -364,7 +363,7 @@ export default function FootprintsView({
             aria-label="管理足迹"
             onClick={openManager}
           >
-            <Sliders size={14} />
+            <Sliders size={16} strokeWidth={1.7} aria-hidden="true" />
             <span className="hidden sm:inline">管理足迹</span>
           </button>
           <button
@@ -374,7 +373,9 @@ export default function FootprintsView({
             aria-label={themeLabel}
             onClick={toggleTheme}
           >
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            {theme === 'dark'
+              ? <Sun size={16} strokeWidth={1.7} aria-hidden="true" />
+              : <Moon size={16} strokeWidth={1.7} aria-hidden="true" />}
           </button>
         </div>
       </header>
@@ -392,7 +393,7 @@ export default function FootprintsView({
               if (actionError) setActionError('');
             }}
           >
-            <X size={14} />
+            <X size={16} strokeWidth={1.7} aria-hidden="true" />
           </button>
         </div>
       )}
@@ -421,7 +422,7 @@ export default function FootprintsView({
         {hasProjects && (
           <aside
             id="footprints-layers"
-            className={`${sidebarOpen ? 'flex' : 'hidden'} absolute inset-y-0 left-0 z-30 w-[min(292px,88vw)] shrink-0 flex-col overflow-hidden border-r border-[var(--ui-border)] bg-[var(--ui-surface)] md:static md:z-auto md:w-[272px]`}
+            className={`${sidebarOpen ? 'flex' : 'hidden'} absolute inset-y-0 left-0 z-30 w-[min(292px,88vw)] shrink-0 flex-col overflow-hidden border-r border-[var(--ui-border)] bg-[var(--ui-surface)] md:static md:z-auto md:w-[280px]`}
           >
             <div className="fp-sidebar-head">
               <p className="fp-kicker">图层</p>
@@ -432,11 +433,27 @@ export default function FootprintsView({
                 aria-label="收起图层面板"
                 onClick={() => setSidebarOpen(false)}
               >
-                <X size={14} />
+                <X size={16} strokeWidth={1.7} aria-hidden="true" />
               </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-2">
-              <ul className="grid gap-0">
+            <div className="fp-sidebar-summary" title="已确认项目 · 唯一地点（按来源节点）· 路线数">
+              <dl className="fp-sidebar-stats">
+                <div>
+                  <dt>项目</dt>
+                  <dd className="tabular-nums">{stats.projectCount}</dd>
+                </div>
+                <div>
+                  <dt>地点</dt>
+                  <dd className="tabular-nums">{stats.placeCount}</dd>
+                </div>
+                <div>
+                  <dt>路线</dt>
+                  <dd className="tabular-nums">{stats.routeCount}</dd>
+                </div>
+              </dl>
+            </div>
+            <div className="fp-sidebar-scroll">
+              <ul className="fp-layer-list">
                 {visibleProjects.map((project) => {
                   const expanded = !collapsed.has(project.id);
                   const selected = project.id === selectedProjectId;
@@ -451,7 +468,9 @@ export default function FootprintsView({
                           aria-label={`${expanded ? '收起' : '展开'} ${project.title} 的地点与路线`}
                           onClick={() => toggleCollapsed(project.id)}
                         >
-                          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                          {expanded
+                            ? <ChevronDown size={16} strokeWidth={1.7} aria-hidden="true" />
+                            : <ChevronRight size={16} strokeWidth={1.7} aria-hidden="true" />}
                         </button>
                         <button
                           type="button"
@@ -473,7 +492,7 @@ export default function FootprintsView({
                           disabled={Boolean(openingSource)}
                           onClick={() => void handleOpenSource(project.id)}
                         >
-                          <ExternalLink size={13} />
+                          <ExternalLink size={16} strokeWidth={1.7} aria-hidden="true" />
                         </button>
                       </div>
                       {expanded && (
@@ -495,7 +514,7 @@ export default function FootprintsView({
                                     title={`${node.name || '未命名地点'} · ${project.title}`}
                                     onClick={() => selectNode(project.id, node.id)}
                                   >
-                                    <MapPin size={12} className="shrink-0" />
+                                    <MapPin size={16} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
                                     <span className="truncate">{node.name || '未命名地点'}</span>
                                   </button>
                                 </li>
@@ -523,7 +542,7 @@ export default function FootprintsView({
                                         title={`${label} · ${project.title}`}
                                         onClick={() => selectRoute(project.id, route.id)}
                                       >
-                                        <Route size={12} className="shrink-0" />
+                                        <Route size={16} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
                                         <span className="truncate">{label}</span>
                                       </button>
                                     </li>
@@ -554,16 +573,21 @@ export default function FootprintsView({
           {loading && !hasProjects && (
             <div className="fp-map-overlay" role="status">
               <div className="fp-map-panel">
-                <Loader2 size={20} className="animate-spin text-[var(--ui-text-muted)]" />
-                <p className="text-xs text-[var(--ui-text-muted)]">正在加载全球足迹…</p>
+                <Loader2
+                  size={20}
+                  strokeWidth={1.7}
+                  className="animate-spin text-[var(--ui-text-muted)]"
+                  aria-hidden="true"
+                />
+                <p className="fp-panel-text">正在加载全球足迹…</p>
               </div>
             </div>
           )}
           {!loading && !hasProjects && loadError && (
             <div className="fp-map-overlay" role="alert">
               <div className="fp-map-panel">
-                <p className="text-xs font-medium">足迹加载失败</p>
-                <p className="text-[11px] leading-relaxed text-[var(--ui-text-muted)]">{loadError}</p>
+                <p className="fp-panel-title">足迹加载失败</p>
+                <p className="fp-panel-text">{loadError}</p>
                 <button
                   type="button"
                   className="studio-button fp-primary"
@@ -577,9 +601,9 @@ export default function FootprintsView({
           {!loading && !hasProjects && !loadError && (
             <div className="fp-map-overlay">
               <div className="fp-map-panel">
-                <Footprints size={22} className="text-[var(--ui-text-muted)]" />
-                <p className="text-xs font-semibold">还没有确认的足迹</p>
-                <p className="max-w-[270px] text-[11px] leading-relaxed text-[var(--ui-text-muted)]">
+                <Footprints size={20} strokeWidth={1.7} className="text-[var(--ui-text-muted)]" aria-hidden="true" />
+                <p className="fp-panel-title">还没有确认的足迹</p>
+                <p className="fp-panel-text">
                   只显示你主动确认过的地点与路线，仅自己可见。
                 </p>
                 <button
@@ -587,7 +611,7 @@ export default function FootprintsView({
                   className="studio-button fp-primary"
                   onClick={openManager}
                 >
-                  <Sliders size={13} />管理足迹
+                  <Sliders size={16} strokeWidth={1.7} aria-hidden="true" />管理足迹
                 </button>
               </div>
             </div>

@@ -1,82 +1,82 @@
-/* Compact cloud dashboard navigation, subproject locator and map-tool picker.
-   Uses the existing neutral day/night tokens and never overlays the sidebar footer. */
+/* RouteMap Studio 2.8 workbench tokens, flat navigation and subproject locator.
+   Scoped to .rm-workbench so the editor and standalone views keep their own theme. */
 
+:root[data-theme='light'] .rm-workbench {
+  --ui-bg: #f7f7f8;
+  --ui-surface: #ffffff;
+  --ui-surface-2: #f5f5f5;
+  --ui-surface-3: #ececef;
+  --ui-glass: rgba(255, 255, 255, 0.94);
+  --ui-border: #e5e5ea;
+  --ui-border-strong: #cfd1d8;
+  --ui-text: #1b1d21;
+  --ui-text-muted: #535965;
+  --ui-text-subtle: #6d7280;
+  --ui-primary: #2563eb;
+  --ui-primary-hover: #1d4ed8;
+  --ui-primary-fg: #ffffff;
+  --ui-accent-soft: #edf3ff;
+  --ui-danger: #c92a2a;
+  --ui-danger-soft: #fef2f2;
+  --ui-success: #15803d;
+  --ui-warning: #b45309;
+  --ui-shadow: 0 8px 24px rgba(17, 19, 23, 0.10);
+}
+
+:root[data-theme='dark'] .rm-workbench,
+:root:not([data-theme]) .rm-workbench {
+  --ui-bg: #151517;
+  --ui-surface: #1b1c1f;
+  --ui-surface-2: #24262a;
+  --ui-surface-3: #2e3035;
+  --ui-glass: rgba(27, 28, 31, 0.94);
+  --ui-border: #2d2f34;
+  --ui-border-strong: #42454c;
+  --ui-text: #f2f3f5;
+  --ui-text-muted: #b3b7c0;
+  --ui-text-subtle: #8b909a;
+  --ui-primary: #4c8df6;
+  --ui-primary-hover: #6aa1f8;
+  --ui-primary-fg: #ffffff;
+  --ui-accent-soft: rgba(76, 141, 246, 0.18);
+  --ui-danger: #f87171;
+  --ui-danger-soft: rgba(248, 113, 113, 0.14);
+  --ui-success: #4ade80;
+  --ui-warning: #fbbf24;
+  --ui-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+}
+
+/* Flat primary destinations */
 .library-nav {
   display: grid;
-  gap: 4px;
-  padding: 8px;
-}
-
-.library-nav-group {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-}
-
-.library-nav-group + .library-nav-group {
-  margin-top: 3px;
-  padding-top: 4px;
-  border-top: 1px solid var(--ui-border);
-}
-
-.library-nav-group-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 28px;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--ui-text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-align: left;
-  cursor: pointer;
-}
-
-.library-nav-group-toggle:hover {
-  background: var(--ui-surface-2);
-  color: var(--ui-text);
-}
-
-.library-nav-group-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.library-nav-items {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-  padding: 1px 0 2px 8px;
-  border-left: 1px solid var(--ui-border);
-  margin-left: 10px;
-}
-
-.library-nav-items[hidden] {
-  display: none;
+  gap: 2px;
+  padding: 8px 10px;
 }
 
 .library-nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  min-height: 32px;
-  padding: 4px 8px;
+  min-height: 36px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--ui-text-muted);
-  font-size: 12px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.library-nav-item svg {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
 }
 
 .library-nav-item:hover {
@@ -88,7 +88,10 @@
   background: var(--ui-accent-soft);
   color: var(--ui-text);
   font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--ui-primary);
+}
+
+.library-nav-item.is-active svg {
+  color: var(--ui-primary);
 }
 
 .library-nav-item:disabled {
@@ -106,12 +109,17 @@
 
 .library-nav-count {
   flex: 0 0 auto;
-  min-width: 18px;
-  padding: 1px 5px;
-  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
   background: var(--ui-surface-2);
-  color: var(--ui-text-subtle);
-  font-size: 10px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 500;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -119,12 +127,13 @@
 
 .library-nav-item.is-active .library-nav-count {
   background: var(--ui-surface);
-  color: var(--ui-text-muted);
+  color: var(--ui-text);
 }
 
 .library-nav-count.is-alert {
-  background: var(--ui-primary);
-  color: var(--ui-primary-fg);
+  background: var(--ui-accent-soft);
+  color: var(--ui-primary);
+  font-weight: 600;
 }
 
 .library-nav :is(button):focus-visible,
@@ -133,31 +142,26 @@
   outline-offset: -2px;
 }
 
-.library-admin {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid var(--ui-border);
-}
-
 /* Multi-level subproject locator */
 .library-subproject-groups {
   display: grid;
-  gap: 14px;
+  gap: 24px;
+  width: 100%;
   max-width: 980px;
 }
 
 .library-subproject-group {
   display: grid;
-  gap: 2px;
+  gap: 0;
   min-width: 0;
 }
 
 .library-subproject-group-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  padding: 2px 6px 4px;
+  padding: 0 4px 8px;
   border-bottom: 1px solid var(--ui-border);
   color: var(--ui-text-muted);
 }
@@ -170,18 +174,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ui-text);
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
 }
 
 .library-subproject-group-count {
   flex: 0 0 auto;
-  min-width: 18px;
-  padding: 1px 5px;
-  border-radius: 4px;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
   background: var(--ui-surface-2);
-  color: var(--ui-text-subtle);
-  font-size: 10px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 500;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -197,10 +203,10 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
-  min-height: 34px;
-  padding: 4px 6px;
+  min-height: 48px;
+  padding: 8px 4px;
   border-bottom: 1px solid var(--ui-border);
 }
 
@@ -231,8 +237,8 @@
   content: '';
   position: absolute;
   left: 6px;
-  top: -5px;
-  bottom: -5px;
+  top: -9px;
+  bottom: -9px;
   border-left: 1px solid var(--ui-border-strong);
 }
 
@@ -255,10 +261,10 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px;
+  gap: 8px;
+  padding: 4px 2px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--ui-text);
   text-align: left;
@@ -280,8 +286,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
 }
 
 .library-subproject-path {
@@ -289,7 +296,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ui-text-muted);
-  font-size: 10px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .library-subproject-actions {
@@ -299,23 +307,27 @@
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .library-subproject-action {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-height: 26px;
-  padding: 0 6px;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
   border: 1px solid var(--ui-border);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--ui-surface);
   color: var(--ui-text-muted);
-  font-size: 11px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .library-subproject-action:hover:not(:disabled) {
@@ -332,11 +344,20 @@
 @media (max-width: 640px) {
   .library-subproject-row {
     grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 10px;
+    padding: 10px 4px;
   }
 
   .library-subproject-actions {
     grid-column: 2;
     grid-row: 2;
     justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-nav-item,
+  .library-subproject-action {
+    transition: none;
   }
 }

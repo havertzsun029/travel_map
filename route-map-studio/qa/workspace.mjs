@@ -5,9 +5,8 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { chromium as playwrightChromium } from 'playwright-core';
-import chromium from '@sparticuz/chromium';
+import { isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -258,30 +257,62 @@ async function waitHeading(page, text) {
   }, `标题「${text}」`);
 }
 
-async function selectNav(page, groupLabel, itemLabel) {
+const PRIMARY_NAV_TARGETS = {
+  我的项目: '我的项目',
+  旅行项目: '我的项目',
+  与我共享: '与我共享',
+  我的世界: '我的世界',
+  旅伴: '旅伴',
+  旅伴协作: '旅伴',
+};
+
+async function selectNav(page, pageLabel, itemLabel) {
   const nav = page.getByRole('navigation', { name: '个人工作台' });
-  const groupButton = nav.getByRole('button', { name: groupLabel, exact: true });
-  await groupButton.waitFor({ state: 'visible' });
-  if (await groupButton.getAttribute('aria-expanded') !== 'true') {
-    await groupButton.click();
-  }
-  const item = nav.getByRole('button', { name: new RegExp(itemLabel) });
-  await waitUntil(async () => {
-    const count = await item.count();
+  const mappedLabel = PRIMARY_NAV_TARGETS[pageLabel] ?? pageLabel;
+  const itemIsPrimary = itemLabel !== undefined && itemLabel === PRIMARY_NAV_TARGETS[itemLabel];
+  const targetLabel = itemIsPrimary ? itemLabel : mappedLabel;
+  const primary = nav.getByRole('button', { name: targetLabel, exact: true });
+  await primary.waitFor({ state: 'visible' });
+  await primary.click();
+  if (itemLabel === undefined || itemIsPrimary || itemLabel === targetLabel) return;
+  const local = await waitUntil(async () => {
+    const buttons = page.getByRole('button');
+    const count = await buttons.count();
     for (let i = 0; i < count; i++) {
-      if (await item.nth(i).isVisible()) return true;
+      const candidate = buttons.nth(i);
+      if (!await candidate.isVisible() || !await candidate.isEnabled()) continue;
+      const matches = await candidate.evaluate((element, label) => {
+        if (element.closest('nav')) return false;
+        const aria = element.getAttribute('aria-label');
+        const text = (element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim();
+        return aria === label || text === label;
+      }, itemLabel);
+      if (matches) return candidate;
     }
-    return false;
-  }, `导航项「${itemLabel}」`);
-  const count = await item.count();
+    return null;
+  }, `内容区标签「${itemLabel}」`);
+  await local.click();
+}
+
+async function assertNoVisible(locator, label) {
+  const count = await locator.count();
   for (let i = 0; i < count; i++) {
-    const candidate = item.nth(i);
-    if (await candidate.isVisible() && await candidate.isEnabled()) {
-      await candidate.click();
-      return;
+    if (await locator.nth(i).isVisible()) {
+      assert.fail(`「${label}」不应在旅行统计中可见`);
     }
   }
-  throw new Error(`找不到可点击导航项：${itemLabel}`);
+}
+
+async function assertPrimaryNavChoices(page) {
+  const nav = page.getByRole('navigation', { name: '个人工作台' });
+  assert.equal(await nav.getByRole('button').count(), 4, '主导航应恰好有 4 个选项');
+  for (const label of ['我的项目', '与我共享', '我的世界', '旅伴']) {
+    assert.equal(
+      await nav.getByRole('button', { name: label, exact: true }).count(),
+      1,
+      `主导航选项「${label}」应恰好出现一次`,
+    );
+  }
 }
 
 async function visibleButton(page, name, scope = page) {
@@ -478,6 +509,17 @@ async function testSlowLoginNavigation({ browser, origin }) {
     await sleep(350);
     const heading = (await page.locator('h1').first().textContent()) ?? '';
     assert.ok(heading.includes('旅行统计'), `慢响应的项目列表覆盖了栏目：${heading}`);
+    await assertPrimaryNavChoices(page);
+    await assertNoVisible(page.locator('article'), '项目卡片');
+    await assertNoVisible(
+      page.getByRole('button', { name: `打开编辑器 · ${title}`, exact: true }),
+      '项目卡片入口',
+    );
+    await assertNoVisible(
+      page.locator('input[type="search"], input[aria-label="搜索行程标题"]'),
+      '搜索框',
+    );
+    await assertNoVisible(page.locator('select[aria-label="排序方式"]'), '排序方式');
   } finally {
     gate.resolve();
     await context.close();
@@ -499,7 +541,7 @@ async function testInvitationsAndAuthorization({ browser, origin }) {
     const op = ownerPage.page;
     await waitForDashboard(op);
     await waitAccountLoaded(op, owner);
-    await selectNav(op, '旅伴协作', '项目邀请');
+    await selectNav(op, '旅伴', '项目邀请');
     await waitHeading(op, '项目邀请');
     const projectField = await visibleField(op, '完整项目');
     await projectField.selectOption(parentId);
@@ -529,7 +571,7 @@ async function testInvitationsAndAuthorization({ browser, origin }) {
       await gp.getByRole('button', { name: `打开编辑器 · ${parentTitle}`, exact: true }).count(),
       0,
     );
-    await selectNav(gp, '旅伴协作', '项目邀请');
+    await selectNav(gp, '旅伴', '项目邀请');
     await waitHeading(gp, '项目邀请');
     await gp.getByText(parentTitle).first().waitFor({ state: 'visible' });
     const acceptRow = gp.locator('li').filter({ hasText: parentTitle }).filter({
@@ -552,7 +594,7 @@ async function testInvitationsAndAuthorization({ browser, origin }) {
     await gp.reload({ waitUntil: 'domcontentloaded' });
     await waitForDashboard(gp);
     await waitAccountLoaded(gp, guest);
-    await selectNav(gp, '旅伴协作', '与我共享');
+    await selectNav(gp, '与我共享');
     await waitHeading(gp, '与我共享');
     await visibleButton(gp, `打开编辑器 · ${parentTitle}`);
     const parentCard = gp.locator('article').filter({
@@ -583,7 +625,7 @@ async function testInvitationsAndAuthorization({ browser, origin }) {
     await gp.reload({ waitUntil: 'domcontentloaded' });
     await waitForDashboard(gp);
     await waitAccountLoaded(gp, guest);
-    await selectNav(gp, '旅伴协作', '与我共享');
+    await selectNav(gp, '与我共享');
     await waitHeading(gp, '与我共享');
     await visibleButton(gp, `打开编辑器 · ${childTitle}`);
     assert.equal(
@@ -606,7 +648,7 @@ async function testReferenceRemovalKeepsSource({ browser, origin }) {
   try {
     await waitForDashboard(page);
     await waitAccountLoaded(page, owner);
-    await selectNav(page, '旅伴协作', '项目引用');
+    await selectNav(page, '旅伴', '项目引用');
     await waitHeading(page, '项目引用');
     const targetField = await visibleField(page, '引用方（你拥有的完整项目）');
     await targetField.selectOption(targetId);
@@ -640,7 +682,7 @@ async function testReferenceRemovalKeepsSource({ browser, origin }) {
     await waitUntil(async () =>
       (await page.getByRole('button', { name: removeLabel, exact: true }).count()) === 0,
     '引用列表更新');
-    await selectNav(page, '旅行项目', '我的项目');
+    await selectNav(page, '我的项目');
     await waitHeading(page, '我的项目');
     await visibleButton(page, `打开编辑器 · ${sourceTitle}`);
   } finally {
@@ -819,7 +861,7 @@ async function testVisitPlanner({ browser, origin }) {
     const vp = viewerPage.page;
     await waitForDashboard(vp);
     await waitAccountLoaded(vp, viewer);
-    await selectNav(vp, '旅伴协作', '与我共享');
+    await selectNav(vp, '与我共享');
     await waitHeading(vp, '与我共享');
     await openProjectEditor(vp, title);
     await clickButton(vp, '日程');
@@ -857,6 +899,32 @@ async function testVisitPlanner({ browser, origin }) {
   }
 }
 
+async function launchBrowser() {
+  const playwrightEntry = process.env.ROUTEMAP_QA_PLAYWRIGHT;
+  const browserExecutable = process.env.ROUTEMAP_QA_BROWSER;
+  if (playwrightEntry && !isAbsolute(playwrightEntry)) {
+    throw new Error('ROUTEMAP_QA_PLAYWRIGHT 必须是绝对路径');
+  }
+  if (browserExecutable && !isAbsolute(browserExecutable)) {
+    throw new Error('ROUTEMAP_QA_BROWSER 必须是绝对路径');
+  }
+  const { chromium: playwrightChromium } = playwrightEntry
+    ? await import(pathToFileURL(playwrightEntry).href)
+    : await import('playwright-core');
+  if (browserExecutable) {
+    return playwrightChromium.launch({
+      executablePath: browserExecutable,
+      headless: true,
+    });
+  }
+  const { default: chromium } = await import('@sparticuz/chromium');
+  return playwrightChromium.launch({
+    executablePath: await chromium.executablePath(),
+    args: chromium.args.filter(arg => arg !== '--single-process'),
+    headless: true,
+  });
+}
+
 async function main() {
   let mock;
   let dataDir;
@@ -866,11 +934,7 @@ async function main() {
     mock = await startMockTiles();
     dataDir = await mkdtemp(join(tmpdir(), 'routemap-qa-'));
     server = await startServer(mock.origin, dataDir);
-    browser = await playwrightChromium.launch({
-      executablePath: await chromium.executablePath(),
-      args: chromium.args.filter(arg => arg !== '--single-process'),
-      headless: true,
-    });
+    browser = await launchBrowser();
     const context = { browser, origin: server.origin };
     console.log('1/4 慢请求不覆盖栏目…');
     await testSlowLoginNavigation(context);
