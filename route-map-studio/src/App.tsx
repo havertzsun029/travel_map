@@ -90,6 +90,11 @@ function initialInspectorGroup(): InspectorGroup | null {
   return window.matchMedia('(min-width: 1280px)').matches ? 'style' : null;
 }
 
+function isCompactViewport() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(max-width: 767px)').matches;
+}
+
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -118,6 +123,19 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const collaborative = session?.collaborative ?? false;
   const viewer = session?.readOnly ?? false;
   const cloudTileBase = session ? `${location.origin}/api/tiles` : undefined;
+  const scheduleSummary = session
+    ? workspace?.library.projects.find(project => project.id === session.doc.id)
+    : undefined;
+  const scheduleDoc = session
+    ? session.doc as typeof session.doc & { startDate?: string | null; endDate?: string | null }
+    : undefined;
+  const scheduleStartDate = scheduleSummary
+    ? scheduleSummary.startDate ?? null
+    : scheduleDoc?.startDate ?? null;
+  const scheduleEndDate = scheduleSummary
+    ? scheduleSummary.endDate ?? null
+    : scheduleDoc?.endDate ?? null;
+  const scheduleAvailable = Boolean(session && !session.doc.shared && !session.revoked);
   const toolRequest = workspace?.toolRequest;
   const requestedTool: WorkspaceTool | undefined =
     toolRequest && session && toolRequest.id === session.doc.id ? toolRequest.tool : undefined;
@@ -145,15 +163,89 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     }
     return initialInspectorGroup();
   });
+  const [compact, setCompact] = useState(isCompactViewport);
+  const rightToolDirect = !viewer &&
+    (requestedTool === 'style' || requestedTool === 'hud' || requestedTool === 'export');
+  const [compactPanel, setCompactPanel] = useState<'left' | 'right' | null>(() => {
+    if (!session || !compact) return null;
+    const rightOpen = !viewer && activeGroup !== null;
+    if (leftOpen && rightOpen) return rightToolDirect ? 'right' : 'left';
+    if (leftOpen) return 'left';
+    if (rightOpen) return 'right';
+    return null;
+  });
+  const lastSideRef = useRef<'left' | 'right' | null>(
+    rightToolDirect ? 'right' : requestedTool === 'route' ? 'left' : null
+  );
+  const compactRef = useRef(compact);
+  compactRef.current = compact;
+  const compactPanelRef = useRef(compactPanel);
+  compactPanelRef.current = compactPanel;
+  const cloudCompact = Boolean(session) && compact;
+  const rightDesired = !viewer && activeGroup !== null;
+  const compactShowLeft = compactPanel === 'left' || (compactPanel === 'right' && !rightDesired);
+  const compactShowRight = compactPanel === 'right' || (compactPanel === 'left' && !leftOpen);
+  const leftVisible = cloudCompact ? leftOpen && compactShowLeft : leftOpen;
+  const rightVisible = cloudCompact ? rightDesired && compactShowRight : rightDesired;
+  const leftVisibleRef = useRef(leftVisible);
+  leftVisibleRef.current = leftVisible;
+  const prevCompactRef = useRef(compact);
   const [zenMode, setZenMode] = useState(false);
   const [theme, , toggleTheme] = useUiTheme();
   const toggleLeft = useCallback(() => {
+    if (Boolean(session) && compactRef.current) {
+      if (leftVisibleRef.current) {
+        leftOpenRef.current = false;
+        setLeftOpen(false);
+        writeEditorPreference(LEFT_DRAWER_KEY, 'false');
+        compactPanelRef.current = null;
+        setCompactPanel(null);
+        leftVisibleRef.current = false;
+        lastSideRef.current = 'left';
+        return;
+      }
+      leftOpenRef.current = true;
+      setLeftOpen(true);
+      writeEditorPreference(LEFT_DRAWER_KEY, 'true');
+      compactPanelRef.current = 'left';
+      setCompactPanel('left');
+      leftVisibleRef.current = true;
+      lastSideRef.current = 'left';
+      return;
+    }
     const next = !leftOpenRef.current;
     leftOpenRef.current = next;
     setLeftOpen(next);
+    leftVisibleRef.current = next;
     writeEditorPreference(LEFT_DRAWER_KEY, String(next));
-  }, []);
+    if (next) lastSideRef.current = 'left';
+  }, [session]);
   const toggleZen = useCallback(() => setZenMode((active) => !active), []);
+
+  useEffect(() => {
+    if (!session) return;
+    const query = window.matchMedia('(max-width: 767px)');
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener('change', update);
+    window.addEventListener('resize', update);
+    return () => {
+      query.removeEventListener('change', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (session && compact && !prevCompactRef.current) {
+      const rightOpen = !viewer && activeGroup !== null;
+      const nextPanel = leftOpen && rightOpen
+        ? (lastSideRef.current === 'right' ? 'right' : 'left')
+        : leftOpen ? 'left' : rightOpen ? 'right' : null;
+      compactPanelRef.current = nextPanel;
+      setCompactPanel(nextPanel);
+    }
+    prevCompactRef.current = compact;
+  }, [compact, session, viewer, leftOpen, activeGroup]);
 
   const consumedTool = useRef<number | undefined>(requestedTool ? toolRequest?.nonce : undefined);
   useEffect(() => {
@@ -162,20 +254,42 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     consumedTool.current = toolRequest.nonce;
     setZenMode(false);
     if (requestedTool === 'route') {
+      leftOpenRef.current = true;
       setLeftOpen(true);
+      lastSideRef.current = 'left';
+      if (session && compact) {
+        compactPanelRef.current = 'left';
+        setCompactPanel('left');
+      }
       return;
     }
     if (viewer) return;
     setActiveGroup(requestedTool);
-  }, [requestedTool, toolRequest, viewer]);
+    lastSideRef.current = 'right';
+    if (session && compact) {
+      compactPanelRef.current = 'right';
+      setCompactPanel('right');
+    }
+  }, [requestedTool, toolRequest, viewer, session, compact]);
   function changeInspectorGroup(group: InspectorGroup | null) {
     setActiveGroup(group);
     writeEditorPreference(RIGHT_DRAWER_KEY, group ?? 'none');
+    if (session && compact) {
+      const nextPanel = group ? 'right' : null;
+      compactPanelRef.current = nextPanel;
+      setCompactPanel(nextPanel);
+      leftVisibleRef.current = false;
+    }
+    lastSideRef.current = group ? 'right' : null;
   }
 
   const [title, setTitle] = useState(initial.title);
   const [nodes, setNodes] = useState<MapNode[]>(initial.nodes);
   const [routes, setRoutes] = useState<RouteEdge[]>(initial.routes);
+  const scheduleNodes = useMemo(
+    () => nodes.filter(node => !node.id.startsWith('link:')),
+    [nodes]
+  );
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(initial.style);
   const [viewport, setViewport] = useState(initial.viewport);
 
@@ -215,7 +329,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   useLayoutEffect(() => {
     const frame = window.requestAnimationFrame(() => mapRef.current?.resize());
     return () => window.cancelAnimationFrame(frame);
-  }, [leftOpen, activeGroup, zenMode, viewer]);
+  }, [leftOpen, activeGroup, zenMode, viewer, leftVisible, rightVisible]);
 
   const cropRectRef = useRef<CropRect>(cropRect);
   cropRectRef.current = cropRect;
@@ -574,9 +688,12 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       const tag = (e.target as HTMLElement | null)?.tagName;
       const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
         (e.target instanceof HTMLElement && e.target.isContentEditable);
+      const inVisitPlanner = e.target instanceof Element &&
+        Boolean(e.target.closest('[data-visit-schedule], [data-visit-panel]'));
 
       if (!isInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key === 'Tab' && !e.shiftKey) {
+          if (inVisitPlanner) return;
           e.preventDefault();
           if (!e.repeat) toggleZen();
           return;
@@ -1276,6 +1393,38 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     [fitNodesInsideCrop]
   );
 
+  const handleLocateVisitNode = useCallback(
+    (node: MapNode) => {
+      if (!session || session.doc.shared || !node || node.id.startsWith('link:')) return;
+      if (!nodesRef.current.some(item => item.id === node.id && !item.id.startsWith('link:'))) return;
+      setSelectedNodeId(node.id);
+      setSelectedRouteId(null);
+      setFocusedDay(null);
+      setHoveredDay(null);
+      setConnectFromId(null);
+      setToolMode(prev => (prev === 'connect' ? 'select' : prev));
+      if (session && compact) {
+        compactPanelRef.current = null;
+        setCompactPanel(null);
+        leftVisibleRef.current = false;
+      }
+      const map = mapRef.current;
+      if (map) {
+        map.flyTo({
+          center: [node.lng, node.lat],
+          zoom: Math.max(map.getZoom(), 11.5),
+          duration: 600,
+        });
+      }
+    },
+    [session, compact]
+  );
+
+  const ensureVisitSaved = useCallback(async () => {
+    if (!session || !workspace?.ensureSaved) return false;
+    return workspace.ensureSaved(session.doc.id);
+  }, [session, workspace?.ensureSaved]);
+
   const applyProjectData = useCallback(
     (proj: ProjectData, toastMsg: string, forceRefetch = false) => {
       pushUndo();
@@ -1722,10 +1871,10 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       <Minimize2 size={14} /> 退出净空模式 (Tab)
     </button>
   ) : (
-    <TopBar
-      viewer={viewer}
-      leftOpen={leftOpen}
-      onToggleLeft={toggleLeft}
+      <TopBar
+        viewer={viewer}
+        leftOpen={leftVisible}
+        onToggleLeft={toggleLeft}
       onToggleZen={toggleZen}
       theme={theme}
       onToggleTheme={toggleTheme}
@@ -1770,7 +1919,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       )}
 
       <div className="relative flex-1 flex min-h-0 overflow-hidden">
-        <div className={leftOpen && !zenMode ? 'absolute inset-y-0 left-0 z-30 md:static md:shrink-0' : 'hidden'}>
+        <div className={leftVisible && !zenMode ? 'absolute inset-y-0 left-0 z-30 md:static md:shrink-0' : 'hidden'}>
           <LeftSidebar
             linkLabels={linkLabels}
             viewer={viewer}
@@ -1811,6 +1960,16 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             onFetchTransitOptions={handleFetchTransitOptions}
             onSelectTransitOption={handleSelectTransitOption}
             onRefetchAllRoutes={() => hydrateMissingRoutes(undefined, true)}
+            schedule={scheduleAvailable && session ? {
+              projectId: session.doc.id,
+              nodes: scheduleNodes,
+              readOnly: viewer,
+              liveTick: workspace?.liveTick ?? 0,
+              startDate: scheduleStartDate,
+              endDate: scheduleEndDate,
+              onLocate: handleLocateVisitNode,
+              ensureSaved: ensureVisitSaved,
+            } : undefined}
           />
         </div>
 
@@ -1878,7 +2037,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         {!viewer && (
           <RightPanel
             zenMode={zenMode}
-            activeGroup={activeGroup}
+            activeGroup={rightVisible ? activeGroup : null}
             onChangeGroup={changeInspectorGroup}
             styleConfig={styleConfig}
             onChangeStyle={handleChangeStyle}

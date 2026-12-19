@@ -109,6 +109,21 @@ const schema = `
   CREATE UNIQUE INDEX IF NOT EXISTS invitations_project_invitee_idx ON invitations (project, invitee);
   CREATE INDEX IF NOT EXISTS invitations_invitee_idx ON invitations (invitee, created_at);
   CREATE INDEX IF NOT EXISTS invitations_inviter_idx ON invitations (inviter, created_at);
+  CREATE TABLE IF NOT EXISTS visits (
+    id uuid PRIMARY KEY,
+    project uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    revision integer NOT NULL DEFAULT 1,
+    node_id text,
+    title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 100),
+    date date,
+    start_time text,
+    end_time text,
+    note text NOT NULL DEFAULT '' CHECK (char_length(note) <= 2000),
+    done boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS visits_project_idx ON visits (project, date, start_time, created_at, id);
 `;
 
 export function resolveTileCacheDir() {

@@ -28,6 +28,8 @@ export type WorkspaceProps = {
   backTitle?: string;
   goBack?: () => Promise<void>;
   toolRequest?: WorkspaceToolRequest;
+  liveTick?: number;
+  ensureSaved?: (expectedProjectId: string) => Promise<boolean>;
 };
 
 export type WorkspaceTool = 'route' | 'style' | 'hud' | 'export';
@@ -256,9 +258,20 @@ export default function Workspace() {
     return false;
   }
 
+  const ensureSaved = useCallback(async (expectedProjectId: string) => {
+    const current = active.current;
+    if (!current || current.doc.id !== expectedProjectId) return false;
+    if (current.doc.shared || current.revoked || current.readOnly) return false;
+    const version = navVersion.current;
+    const saved = await current.flush();
+    return saved && active.current === current &&
+      current.doc.id === expectedProjectId && navVersion.current === version &&
+      !current.doc.shared && !current.revoked && !current.readOnly;
+  }, []);
+
   if (!loggedIn) return <CoverShowcase onAuthenticated={() => setLoggedIn(true)} />;
   if (session) return <>
-    <App key={session.doc.id} workspace={{ session, library, online, open, refreshList, backTitle, goBack, toolRequest }} />
+    <App key={session.doc.id} workspace={{ session, library, online, open, refreshList, backTitle, goBack, toolRequest, liveTick, ensureSaved }} />
     {error && <button type="button" role="alert"
       className="fixed inset-x-[5%] bottom-[5%] z-[100] rounded-md border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 text-[var(--ui-danger)]"
       onClick={() => setError('')}>{error} ×</button>}

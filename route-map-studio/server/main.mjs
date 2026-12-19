@@ -29,6 +29,7 @@ const defaultQuota = 2147483648;
 const quotaValue = z.int().min(1024).max(1099511627776);
 const MAX_WISHES_PER_ACCOUNT = 100;
 const MAX_PENDING_INVITATIONS = 50;
+const MAX_VISITS_PER_PROJECT = 200;
 
 function isCalendarDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -38,11 +39,30 @@ function isCalendarDate(value) {
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
   return day <= days;
 }
+function isClockTime(value) {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
 const scheduleInput = z.object({
   phase: z.enum(['planning', 'traveling', 'completed']).nullable(),
   startDate: z.string().refine(isCalendarDate, { message: '开始日期无效' }).nullable(),
   endDate: z.string().refine(isCalendarDate, { message: '结束日期无效' }).nullable(),
 });
+const visitFields = {
+  nodeId: z.string().min(1).max(140).nullable(),
+  title: z.string().trim().min(1).max(100),
+  date: z.string().refine(isCalendarDate, { message: '日期无效' }).nullable(),
+  startTime: z.string().refine(isClockTime, { message: '开始时间无效' }).nullable(),
+  endTime: z.string().refine(isClockTime, { message: '结束时间无效' }).nullable(),
+  note: z.string().max(2000),
+  done: z.boolean(),
+};
+function validVisitTimes(value) {
+  if (value.endTime && !value.startTime) return false;
+  if (value.startTime && value.endTime && value.endTime <= value.startTime) return false;
+  return true;
+}
+const visitCreateInput = z.object(visitFields).refine(validVisitTimes, { message: '结束时间无效' });
+const visitUpdateInput = z.object({ ...visitFields, revision }).refine(validVisitTimes, { message: '结束时间无效' });
 const wishInput = z.object({
   name: z.string().trim().min(1).max(100),
   note: z.string().max(500),
@@ -227,8 +247,40 @@ app.post('/api/logout', async (req, res) => {
   res.json({});
 });
 
+const visitColumns = `vs.id,vs.revision,vs.node_id,vs.title,vs.date::text AS date,
+  vs.start_time,vs.end_time,vs.note,vs.done`;
+const visitJsonb = `jsonb_build_object(
+  'id',vs.id,'revision',vs.revision,'nodeId',vs.node_id,'title',vs.title,
+  'date',vs.date::text,'startTime',vs.start_time,'endTime',vs.end_time,
+  'note',vs.note,'done',vs.done)`;
+const visitByteLength = `octet_length((${visitJsonb})::text)`;
+const projectVisitBytes = `(SELECT COALESCE(SUM(${visitByteLength}),0)::int
+  FROM visits vs WHERE vs.project=d.id)`;
+function visitFromRow(row) {
+  return {
+    id: row.id,
+    revision: Number(row.revision),
+    nodeId: row.node_id ?? null,
+    title: row.title,
+    date: row.date ?? null,
+    startTime: row.start_time ?? null,
+    endTime: row.end_time ?? null,
+    note: row.note,
+    done: Boolean(row.done),
+  };
+}
+async function visitRecordBytes(conn, visit) {
+  const row = await one(conn, `SELECT octet_length(jsonb_build_object(
+    'id',$1::uuid,'revision',$2::int,'nodeId',$3::text,'title',$4::text,
+    'date',$5::text,'startTime',$6::text,'endTime',$7::text,
+    'note',$8::text,'done',$9::boolean)::text) AS bytes`, [
+    visit.id, visit.revision, visit.nodeId, visit.title, visit.date,
+    visit.startTime, visit.endTime, visit.note, visit.done,
+  ]);
+  return Number(row.bytes);
+}
 const dataBytes = 'octet_length(d.data::text) + octet_length(d.clocks::text)';
-const projectStorage = `SELECT COALESCE(SUM(${dataBytes}),0)::bigint AS project_bytes,
+const projectStorage = `SELECT COALESCE(SUM(${dataBytes} + ${projectVisitBytes}),0)::bigint AS project_bytes,
   COUNT(*) FILTER (WHERE NOT shared)::int AS project_count,
   COUNT(*) FILTER (WHERE shared)::int AS shared_count FROM documents d WHERE d.owner=$1`;
 async function getAccountStorage(accountId, conn = db) {
@@ -684,7 +736,7 @@ async function loadVisible(tx, account, { full = false } = {}) {
   const columns = full
     ? `d.id,d.owner,d.shared,d.parent_id,d.data,d.revision,d.updated_at,
       d.phase,d.start_date::text AS start_date,d.end_date::text AS end_date,
-      d.data->>'title' AS title, ${dataBytes} AS data_bytes,
+      d.data->>'title' AS title, ${dataBytes} + ${projectVisitBytes} AS data_bytes,
       jsonb_array_length(d.data->'routes') AS count,a.username AS creator,
       m.role AS direct_role,(mf.id IS NOT NULL) AS has_members_self`
     : `d.id,d.owner,d.shared,d.parent_id,
@@ -970,6 +1022,120 @@ app.get('/api/projects/:id', async (req, res) => {
   };
   if (doc.role === 'owner') payload.inheritedMembers = await inheritedMembersOf(db, doc);
   res.json(payload);
+});
+
+function requireVisitProject(doc, write = false) {
+  requireThat(!doc.shared, 400, '旧共享路段不支持日程');
+  if (write) requireThat(doc.role === 'owner' || doc.role === 'editor', 403, '没有编辑权限');
+}
+function validateVisitNode(doc, nodeId, existingNodeId = null) {
+  if (nodeId === null) return;
+  const nodes = Array.isArray(doc.data?.nodes) ? doc.data.nodes : [];
+  if (nodes.some(node => node && node.id === nodeId)) return;
+  requireThat(existingNodeId !== null && nodeId === existingNodeId, 400, '关联地点不存在');
+}
+
+app.get('/api/projects/:id/visits', async (req, res) => {
+  const doc = await load(db, req.params.id, req.user.id);
+  requireVisitProject(doc);
+  const { rows } = await db.query(`SELECT ${visitColumns} FROM visits vs
+    WHERE vs.project=$1
+    ORDER BY (vs.date IS NULL),vs.date,(vs.start_time IS NULL),vs.start_time,vs.created_at,vs.id`,
+    [doc.id]);
+  res.json({ visits: rows.map(visitFromRow) });
+});
+
+app.post('/api/projects/:id/visits', async (req, res) => {
+  const account = req.user.id;
+  const input = visitCreateInput.parse(req.body);
+  const outcome = await withStorageLock(() => db.transaction(async tx => {
+    const doc = await load(tx, req.params.id, account, true);
+    requireVisitProject(doc, true);
+    validateVisitNode(doc, input.nodeId);
+    const { count } = await one(tx,
+      'SELECT COUNT(*)::int AS count FROM visits WHERE project=$1', [doc.id]);
+    requireThat(count < MAX_VISITS_PER_PROJECT, 409, '日程活动数量已达上限');
+    const visit = {
+      id: randomUUID(),
+      revision: 1,
+      nodeId: input.nodeId,
+      title: input.title,
+      date: input.date,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      note: input.note,
+      done: input.done,
+    };
+    await checkQuota(tx, doc.owner, await visitRecordBytes(tx, visit));
+    await tx.query(`INSERT INTO visits
+      (id,project,revision,node_id,title,date,start_time,end_time,note,done)
+      VALUES ($1,$2,1,$3,$4,$5::date,$6,$7,$8,$9)`, [
+      visit.id, doc.id, visit.nodeId, visit.title, visit.date,
+      visit.startTime, visit.endTime, visit.note, visit.done,
+    ]);
+    return { visit, targets: await affectedAccounts(tx, [doc]) };
+  }));
+  notify(outcome.targets);
+  res.json({ visit: outcome.visit });
+});
+
+app.post('/api/projects/:id/visits/:visitId', async (req, res) => {
+  const account = req.user.id;
+  const visitId = z.uuid().parse(req.params.visitId);
+  const input = visitUpdateInput.parse(req.body);
+  const outcome = await withStorageLock(() => db.transaction(async tx => {
+    const doc = await load(tx, req.params.id, account, true);
+    requireVisitProject(doc, true);
+    const existingRow = await one(tx,
+      `SELECT ${visitColumns} FROM visits vs WHERE vs.id=$1 AND vs.project=$2 FOR UPDATE`,
+      [visitId, doc.id]);
+    requireThat(existingRow, 404, '活动不存在');
+    const existing = visitFromRow(existingRow);
+    requireThat(existing.revision === input.revision, 409, '活动已在其他窗口更新');
+    validateVisitNode(doc, input.nodeId, existing.nodeId);
+    const visit = {
+      id: existing.id,
+      revision: existing.revision + 1,
+      nodeId: input.nodeId,
+      title: input.title,
+      date: input.date,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      note: input.note,
+      done: input.done,
+    };
+    const bytes = await visitRecordBytes(tx, visit);
+    const previousBytes = await visitRecordBytes(tx, existing);
+    await checkQuota(tx, doc.owner, Math.max(0, bytes - previousBytes));
+    await tx.query(`UPDATE visits SET revision=$3,node_id=$4,title=$5,date=$6::date,
+      start_time=$7,end_time=$8,note=$9,done=$10,updated_at=now()
+      WHERE id=$1 AND project=$2`, [
+      visit.id, doc.id, visit.revision, visit.nodeId, visit.title, visit.date,
+      visit.startTime, visit.endTime, visit.note, visit.done,
+    ]);
+    return { visit, targets: await affectedAccounts(tx, [doc]) };
+  }));
+  notify(outcome.targets);
+  res.json({ visit: outcome.visit });
+});
+
+app.delete('/api/projects/:id/visits/:visitId', async (req, res) => {
+  const account = req.user.id;
+  const visitId = z.uuid().parse(req.params.visitId);
+  const { revision: expected } = z.object({ revision }).parse(req.body);
+  const targets = await withStorageLock(() => db.transaction(async tx => {
+    const doc = await load(tx, req.params.id, account, true);
+    requireVisitProject(doc, true);
+    const existing = await one(tx,
+      'SELECT id,revision FROM visits WHERE id=$1 AND project=$2 FOR UPDATE',
+      [visitId, doc.id]);
+    requireThat(existing, 404, '活动不存在');
+    requireThat(Number(existing.revision) === expected, 409, '活动已在其他窗口更新');
+    await tx.query('DELETE FROM visits WHERE id=$1 AND project=$2', [visitId, doc.id]);
+    return affectedAccounts(tx, [doc]);
+  }));
+  notify(targets);
+  res.json({ ok: true });
 });
 
 const footprintInput = z.object({

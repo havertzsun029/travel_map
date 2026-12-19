@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Star,
   Circle,
@@ -55,6 +55,7 @@ import {
   formatDistanceCompact,
   getEdgeDistanceKm,
 } from '../engine/distance';
+import VisitPlanner from './VisitPlanner';
 
 interface LeftSidebarProps {
   viewer: boolean;
@@ -90,6 +91,16 @@ interface LeftSidebarProps {
   ) => void;
   onSelectTransitOption: (edgeId: string, option: TransitOption) => void;
   onRefetchAllRoutes: () => void;
+  schedule?: {
+    projectId: string;
+    nodes: MapNode[];
+    readOnly: boolean;
+    liveTick: number;
+    startDate?: string | null;
+    endDate?: string | null;
+    onLocate: (node: MapNode) => void;
+    ensureSaved: () => Promise<boolean>;
+  };
 }
 
 const DIRECTIONS: Array<{ dir: LabelDirection; symbol: string; title: string }> = [
@@ -232,10 +243,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onFetchTransitOptions,
   onSelectTransitOption,
   onRefetchAllRoutes,
+  schedule,
 }) => {
-  const [activeTab, setActiveTab] = useState<'nodes' | 'routes'>('routes');
+  const [activeTab, setActiveTab] = useState<'nodes' | 'routes' | 'visits'>('routes');
   const [dragRouteIdx, setDragRouteIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+  const scheduleActive = Boolean(schedule) && activeTab === 'visits';
+
+  useEffect(() => {
+    if (!schedule && activeTab === 'visits') setActiveTab('routes');
+  }, [schedule, activeTab]);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const selectedNode = !viewer && selectedNodeId && !selectedNodeId.startsWith('link:') ? nodeMap.get(selectedNodeId) ?? null : null;
@@ -273,14 +290,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const isArcMode = selectedRoute?.mode === 'free-curve' || selectedRoute?.mode === 'flight';
 
   return (
-    <aside id="studio-itinerary" className="flex h-full w-[272px] max-w-[calc(100vw-48px)] shrink-0 flex-col overflow-y-auto border-r border-[var(--ui-border)] bg-[var(--ui-surface)]">
+    <aside id="studio-itinerary" data-visit-schedule={scheduleActive ? 'true' : undefined} className={`flex h-full w-[272px] max-w-[calc(100vw-48px)] shrink-0 flex-col border-r border-[var(--ui-border)] bg-[var(--ui-surface)] ${scheduleActive ? 'overflow-hidden' : 'overflow-y-auto'}`}>
       {/* Trip Summary Header Card (Days + Total Distance + Interactive Day Focus Pills) */}
-      <div className="p-3 border-b border-[var(--ui-border)] bg-[var(--ui-surface-2)] space-y-2">
+      <div className="shrink-0 p-3 border-b border-[var(--ui-border)] bg-[var(--ui-surface-2)] space-y-2">
         <div className="grid grid-cols-3 gap-1.5 text-center">
           <div className="bg-[var(--ui-surface-2)] border border-[var(--ui-border)] rounded-lg py-1.5 px-1">
             <div className="text-[10px] text-[var(--ui-text-muted)] flex items-center justify-center gap-1">
               <CalendarDays className="w-3 h-3 text-[var(--ui-primary)]" />
-              <span>行程天数</span>
+              <span>{scheduleActive ? '路线天数' : '行程天数'}</span>
             </div>
             <div className="text-sm font-semibold text-[var(--ui-primary)] mt-0.5">
               {stats.totalDays} <span className="text-[10px] font-normal text-[var(--ui-text-muted)]">天</span>
@@ -357,7 +374,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-2 border-b border-[var(--ui-border)] text-xs">
+      <div className={`grid ${schedule ? 'grid-cols-3' : 'grid-cols-2'} shrink-0 border-b border-[var(--ui-border)] text-xs`}>
         <button
           onClick={() => setActiveTab('nodes')}
           className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
@@ -388,13 +405,40 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             )
           </span>
         </button>
+        {schedule && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('visits')}
+            className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
+              activeTab === 'visits'
+                ? 'border-[var(--ui-primary)] text-[var(--ui-primary)] bg-[var(--ui-surface-2)]'
+                : 'border-transparent text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'
+            }`}
+          >
+            <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>日程</span>
+          </button>
+        )}
       </div>
 
       {/* Selected Node Inspector */}
-      {selectedNode && (
+      {!scheduleActive && selectedNode && (
         <div className="p-3 bg-[var(--ui-surface-2)] border-b border-[var(--ui-border)] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[var(--ui-primary)]">编辑选中目的地</span>
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="text-[11px] font-medium text-[var(--ui-primary)]">编辑选中目的地</span>
+              {schedule && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('visits')}
+                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] text-[var(--ui-text-muted)] transition hover:bg-[var(--ui-surface-3)] hover:text-[var(--ui-primary)]"
+                  title="在日程中查看此地点并预选关联"
+                >
+                  <CalendarDays className="w-2.5 h-2.5" aria-hidden="true" />
+                  <span>查看日程</span>
+                </button>
+              )}
+            </div>
             <div className="flex items-center gap-1">
               <button
                 onClick={() => onStartConnectFrom(selectedNode.id)}
@@ -576,7 +620,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       )}
 
       {/* Selected Route Inspector */}
-      {selectedRoute && (
+      {!scheduleActive && selectedRoute && (
         <div className="p-3 bg-[var(--ui-surface-2)] border-b border-[var(--ui-border)] space-y-2.5 max-h-[58%] overflow-y-auto">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -864,8 +908,23 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       )}
 
       {/* List Content */}
-      <div className="flex-1 p-2 space-y-1">
-        {activeTab === 'nodes' ? (
+      {scheduleActive && schedule ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-visit-panel="true">
+          <VisitPlanner
+            projectId={schedule.projectId}
+            nodes={schedule.nodes}
+            selectedNodeId={selectedNodeId}
+            readOnly={schedule.readOnly}
+            liveTick={schedule.liveTick}
+            startDate={schedule.startDate}
+            endDate={schedule.endDate}
+            onLocate={schedule.onLocate}
+            ensureSaved={schedule.ensureSaved}
+          />
+        </div>
+      ) : (
+        <div className="flex-1 p-2 space-y-1">
+          {activeTab === 'nodes' ? (
           <>
             {!viewer && nodes.some((n) => !n.id.startsWith('link:')) && (
               <div className="px-1 pb-1 flex items-center justify-between gap-2">
@@ -982,7 +1041,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               })
             )}
           </>
-        ) : (
+          ) : (
           <>
             {!viewer && routes.some((r) => !r.id.startsWith('link:')) && (
               <div className="px-1 pb-1.5 flex items-center justify-between gap-2">
@@ -1164,8 +1223,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               })
             )}
           </>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </aside>
   );
 };
