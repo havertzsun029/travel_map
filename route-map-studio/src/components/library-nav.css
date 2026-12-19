@@ -1,0 +1,342 @@
+/* Compact cloud dashboard navigation, subproject locator and map-tool picker.
+   Uses the existing neutral day/night tokens and never overlays the sidebar footer. */
+
+.library-nav {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+}
+
+.library-nav-group {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.library-nav-group + .library-nav-group {
+  margin-top: 3px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.library-nav-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-nav-group-toggle:hover {
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+}
+
+.library-nav-group-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-nav-items {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  padding: 1px 0 2px 8px;
+  border-left: 1px solid var(--ui-border);
+  margin-left: 10px;
+}
+
+.library-nav-items[hidden] {
+  display: none;
+}
+
+.library-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-nav-item:hover {
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+}
+
+.library-nav-item.is-active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--ui-primary);
+}
+
+.library-nav-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.library-nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-nav-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text-subtle);
+  font-size: 10px;
+  font-weight: 500;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-nav-item.is-active .library-nav-count {
+  background: var(--ui-surface);
+  color: var(--ui-text-muted);
+}
+
+.library-nav-count.is-alert {
+  background: var(--ui-primary);
+  color: var(--ui-primary-fg);
+}
+
+.library-nav :is(button):focus-visible,
+.library-subprojects :is(button):focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: -2px;
+}
+
+.library-admin {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ui-border);
+}
+
+/* Multi-level subproject locator */
+.library-subproject-groups {
+  display: grid;
+  gap: 14px;
+  max-width: 980px;
+}
+
+.library-subproject-group {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.library-subproject-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px 4px;
+  border-bottom: 1px solid var(--ui-border);
+  color: var(--ui-text-muted);
+}
+
+.library-subproject-group-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.library-subproject-group-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text-subtle);
+  font-size: 10px;
+  font-weight: 500;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-subprojects {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.library-subproject-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.library-subprojects > li:last-child .library-subproject-row {
+  border-bottom: 0;
+}
+
+.library-subproject-row:hover {
+  background: var(--ui-surface-2);
+}
+
+.library-subproject-branches {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: stretch;
+  display: flex;
+  min-height: 32px;
+}
+
+.library-subproject-branch {
+  position: relative;
+  flex: 0 0 14px;
+  width: 14px;
+}
+
+.library-subproject-branch.is-line::before,
+.library-subproject-branch.is-elbow::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: -5px;
+  bottom: -5px;
+  border-left: 1px solid var(--ui-border-strong);
+}
+
+.library-subproject-branch.is-elbow::before {
+  bottom: 50%;
+}
+
+.library-subproject-branch.is-elbow::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 7px;
+  border-top: 1px solid var(--ui-border-strong);
+}
+
+.library-subproject-main {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-subproject-main:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.library-subproject-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.library-subproject-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.library-subproject-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-text-muted);
+  font-size: 10px;
+}
+
+.library-subproject-actions {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.library-subproject-action {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  background: var(--ui-surface);
+  color: var(--ui-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.library-subproject-action:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+}
+
+.library-subproject-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (max-width: 640px) {
+  .library-subproject-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .library-subproject-actions {
+    grid-column: 2;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+}

@@ -58,7 +58,7 @@ import { TopBar } from './components/TopBar';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MapCanvas } from './components/MapCanvas';
 import { RightPanel, type InspectorGroup } from './components/RightPanel';
-import type { WorkspaceProps } from './Workspace';
+import type { WorkspaceProps, WorkspaceTool } from './Workspace';
 import { CloudBar } from './CloudBar';
 import { useUiTheme } from './theme';
 import { getAuthToken, initialProject, linkSourceId, withLinks, undoGraph } from './cloud';
@@ -118,6 +118,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const collaborative = session?.collaborative ?? false;
   const viewer = session?.readOnly ?? false;
   const cloudTileBase = session ? `${location.origin}/api/tiles` : undefined;
+  const toolRequest = workspace?.toolRequest;
+  const requestedTool: WorkspaceTool | undefined =
+    toolRequest && session && toolRequest.id === session.doc.id ? toolRequest.tool : undefined;
   const [initial] = useState<ProjectData>(() => {
     if (!session) return loadInitialProject();
     const base = initialProject(session.doc);
@@ -132,14 +135,39 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     };
   });
 
-  const [leftOpen, setLeftOpen] = useState(() => readEditorPreference(LEFT_DRAWER_KEY) !== 'false');
-  const [activeGroup, setActiveGroup] = useState(initialInspectorGroup);
+  const [leftOpen, setLeftOpen] = useState(() =>
+    requestedTool === 'route' ? true : readEditorPreference(LEFT_DRAWER_KEY) !== 'false');
+  const leftOpenRef = useRef(leftOpen);
+  leftOpenRef.current = leftOpen;
+  const [activeGroup, setActiveGroup] = useState<InspectorGroup | null>(() => {
+    if (!viewer && (requestedTool === 'style' || requestedTool === 'hud' || requestedTool === 'export')) {
+      return requestedTool;
+    }
+    return initialInspectorGroup();
+  });
   const [zenMode, setZenMode] = useState(false);
   const [theme, , toggleTheme] = useUiTheme();
-  const toggleLeft = useCallback(() => setLeftOpen((open) => !open), []);
+  const toggleLeft = useCallback(() => {
+    const next = !leftOpenRef.current;
+    leftOpenRef.current = next;
+    setLeftOpen(next);
+    writeEditorPreference(LEFT_DRAWER_KEY, String(next));
+  }, []);
   const toggleZen = useCallback(() => setZenMode((active) => !active), []);
 
-  useEffect(() => writeEditorPreference(LEFT_DRAWER_KEY, String(leftOpen)), [leftOpen]);
+  const consumedTool = useRef<number | undefined>(requestedTool ? toolRequest?.nonce : undefined);
+  useEffect(() => {
+    if (!toolRequest || consumedTool.current === toolRequest.nonce) return;
+    if (!requestedTool) return;
+    consumedTool.current = toolRequest.nonce;
+    setZenMode(false);
+    if (requestedTool === 'route') {
+      setLeftOpen(true);
+      return;
+    }
+    if (viewer) return;
+    setActiveGroup(requestedTool);
+  }, [requestedTool, toolRequest, viewer]);
   function changeInspectorGroup(group: InspectorGroup | null) {
     setActiveGroup(group);
     writeEditorPreference(RIGHT_DRAWER_KEY, group ?? 'none');

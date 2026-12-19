@@ -21,6 +21,9 @@ export type Summary = {
   collaborative?: boolean;
   inheritedRole?: InheritedRole | null;
   referenceIds?: string[];
+  phase?: 'planning' | 'traveling' | 'completed' | null;
+  startDate?: string | null;
+  endDate?: string | null;
 };
 // Existing callers also use Library for the empty state before a response arrives.
 export type Library = { username: string; projects: Summary[]; role?: UserRole; storage?: StorageSummary };

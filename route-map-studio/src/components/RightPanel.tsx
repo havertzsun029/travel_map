@@ -12,6 +12,7 @@ import {
   Crop,
   LayoutTemplate,
   Plus,
+  ChevronRight,
   X,
 } from 'lucide-react';
 import type {
@@ -147,9 +148,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             {activeGroup === 'hud' && (
               <section className="space-y-2.5">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-1 text-[11px] text-[var(--ui-text-muted)] mb-1">
-                    <Crop className="w-3 h-3" />
-                    <span>裁剪画幅</span>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="flex items-center gap-1 text-[11px] text-[var(--ui-text-muted)]">
+                      <Crop className="w-3 h-3" />
+                      <span>裁剪画幅</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onChangeGroup('typography')}
+                      className="studio-button min-h-6 shrink-0 px-1.5 text-[11px]"
+                      title="调整字体、站名标签与底图肌理"
+                    >
+                      <span>排版与底图</span>
+                      <ChevronRight className="h-3 w-3" />
+                    </button>
                   </div>
                   <div className="grid grid-cols-5 gap-1">
                     {RATIOS.map((r) => (

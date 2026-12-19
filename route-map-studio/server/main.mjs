@@ -27,6 +27,34 @@ const revision = z.int().positive();
 const adminUsernames = (process.env.ADMIN_USERNAMES ?? '').split(',').map(name => name.trim().toLowerCase()).filter(Boolean);
 const defaultQuota = 2147483648;
 const quotaValue = z.int().min(1024).max(1099511627776);
+const MAX_WISHES_PER_ACCOUNT = 100;
+const MAX_PENDING_INVITATIONS = 50;
+
+function isCalendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day <= days;
+}
+const scheduleInput = z.object({
+  phase: z.enum(['planning', 'traveling', 'completed']).nullable(),
+  startDate: z.string().refine(isCalendarDate, { message: '开始日期无效' }).nullable(),
+  endDate: z.string().refine(isCalendarDate, { message: '结束日期无效' }).nullable(),
+});
+const wishInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  note: z.string().max(500),
+});
+const invitationInput = z.object({
+  projectId: z.uuid(),
+  username,
+  role: z.enum(['editor', 'viewer']),
+});
+const invitationActionInput = z.object({
+  action: z.enum(['accept', 'decline', 'cancel']),
+});
 let db;
 let tileManager;
 let storageWrites = Promise.resolve();
@@ -364,6 +392,142 @@ async function removeFriend(req, res) {
 app.post('/api/friends/remove', removeFriend);
 app.delete('/api/friends/:username', removeFriend);
 
+app.get('/api/wishes', async (req, res) => {
+  const { rows } = await db.query(
+    'SELECT id,name,note FROM wishes WHERE account=$1 ORDER BY created_at,id', [req.user.id]);
+  res.json({ wishes: rows.map(({ id, name, note }) => ({ id, name, note })) });
+});
+app.post('/api/wishes', async (req, res) => {
+  const input = wishInput.parse(req.body);
+  const account = req.user.id;
+  await db.transaction(async tx => {
+    await tx.query('SELECT id FROM accounts WHERE id=$1 FOR NO KEY UPDATE', [account]);
+    const { count } = await one(tx, 'SELECT COUNT(*)::int AS count FROM wishes WHERE account=$1', [account]);
+    requireThat(count < MAX_WISHES_PER_ACCOUNT, 409, '愿望清单数量已达上限');
+    await tx.query('INSERT INTO wishes (id,account,name,note) VALUES ($1,$2,$3,$4)',
+      [randomUUID(), account, input.name, input.note]);
+  });
+  res.json({ ok: true });
+});
+app.post('/api/wishes/:id', async (req, res) => {
+  const id = z.uuid().parse(req.params.id);
+  const input = wishInput.parse(req.body);
+  const row = await one(db, `UPDATE wishes SET name=$3,note=$4,updated_at=now()
+    WHERE id=$1 AND account=$2 RETURNING id`, [id, req.user.id, input.name, input.note]);
+  requireThat(row, 404, '愿望不存在');
+  res.json({ ok: true });
+});
+app.delete('/api/wishes/:id', async (req, res) => {
+  const id = z.uuid().parse(req.params.id);
+  const row = await one(db, 'DELETE FROM wishes WHERE id=$1 AND account=$2 RETURNING id', [id, req.user.id]);
+  requireThat(row, 404, '愿望不存在');
+  res.json({ ok: true });
+});
+
+function checkInvitationActor(inv, me, action) {
+  requireThat(inv.inviter === me || inv.invitee === me, 404, '邀请不存在或已失效');
+  if (action === 'cancel') {
+    requireThat(inv.inviter === me, 403, '仅邀请人可撤回邀请');
+  } else {
+    requireThat(inv.invitee === me, 403, '仅受邀用户可处理邀请');
+  }
+}
+
+app.get('/api/invitations', async (req, res) => {
+  const { rows } = await db.query(`SELECT i.id,i.project,i.inviter,i.invitee,i.role,
+      a1.username AS from_username,a2.username AS to_username,
+      COALESCE(d.data->>'title','') AS title
+    FROM invitations i
+    JOIN documents d ON d.id=i.project
+    JOIN accounts a1 ON a1.id=i.inviter
+    JOIN accounts a2 ON a2.id=i.invitee
+    WHERE i.invitee=$1 OR i.inviter=$1
+    ORDER BY i.created_at DESC,i.id`, [req.user.id]);
+  const incoming = [];
+  const outgoing = [];
+  for (const row of rows) {
+    const item = {
+      id: row.id, projectId: row.project, title: row.title,
+      from: row.from_username, to: row.to_username, role: row.role,
+    };
+    if (row.invitee === req.user.id) incoming.push(item);
+    else outgoing.push(item);
+  }
+  res.json({ incoming, outgoing });
+});
+app.post('/api/invitations', async (req, res) => {
+  const input = invitationInput.parse(req.body);
+  const me = req.user.id;
+  requireThat(input.username !== req.user.username, 400, '不能邀请自己');
+  const target = await one(db, 'SELECT id,username FROM accounts WHERE username=$1', [input.username]);
+  requireThat(target, 404, '未找到该用户');
+  requireThat(target.id !== me, 400, '不能邀请自己');
+  const targets = await db.transaction(async tx => {
+    await tx.query('SELECT id FROM accounts WHERE id=ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE',
+      [[me, target.id]]);
+    const doc = await load(tx, input.projectId, me, true);
+    requireThat(doc.role === 'owner', 403, '仅所有者可发送邀请');
+    requireThat(!doc.shared, 400, '仅完整项目可发送邀请');
+    const access = await accessInfo(tx, doc, target.id);
+    requireThat(!access.role, 409, '对方已有访问权限');
+    const existing = await one(tx,
+      'SELECT id FROM invitations WHERE project=$1 AND invitee=$2', [doc.id, target.id]);
+    requireThat(!existing, 409, '已有待处理的邀请');
+    const outgoing = await one(tx,
+      'SELECT COUNT(*)::int AS count FROM invitations WHERE inviter=$1', [me]);
+    requireThat(outgoing.count < MAX_PENDING_INVITATIONS, 409, '待处理邀请数量已达上限');
+    const incoming = await one(tx,
+      'SELECT COUNT(*)::int AS count FROM invitations WHERE invitee=$1', [target.id]);
+    requireThat(incoming.count < MAX_PENDING_INVITATIONS, 409, '待处理邀请数量已达上限');
+    await tx.query(`INSERT INTO invitations (id,project,inviter,invitee,role)
+      VALUES ($1,$2,$3,$4,$5)`, [randomUUID(), doc.id, me, target.id, input.role]);
+    return [me, target.id];
+  });
+  notify(targets);
+  res.json({ ok: true });
+});
+app.post('/api/invitations/:id', async (req, res) => {
+  const id = z.uuid().parse(req.params.id);
+  const { action } = invitationActionInput.parse(req.body);
+  const me = req.user.id;
+  const targets = await db.transaction(async tx => {
+    const snapshot = await one(tx,
+      'SELECT id,project,inviter,invitee,role FROM invitations WHERE id=$1', [id]);
+    requireThat(snapshot, 404, '邀请不存在或已失效');
+    checkInvitationActor(snapshot, me, action);
+    if (action === 'accept') {
+      const doc = await one(tx,
+        'SELECT id,owner,shared,parent_id FROM documents WHERE id=$1 FOR UPDATE', [snapshot.project]);
+      requireThat(doc, 404, '邀请不存在或已失效');
+      const subtree = await lockSubtree(tx, doc.id);
+      const inv = await one(tx,
+        'SELECT id,project,inviter,invitee,role FROM invitations WHERE id=$1 FOR UPDATE', [id]);
+      requireThat(inv && inv.project === doc.id, 404, '邀请不存在或已失效');
+      checkInvitationActor(inv, me, action);
+      requireThat(!doc.shared, 409, '邀请已失效');
+      requireThat(doc.owner === inv.inviter, 409, '邀请已失效');
+      const existing = await accessInfo(tx, doc, inv.invitee);
+      requireThat(!existing.role, 409, '你已拥有该项目访问权限');
+      await tx.query('INSERT INTO members (doc,account,role) VALUES ($1,$2,$3)',
+        [doc.id, inv.invitee, inv.role]);
+      await tx.query('DELETE FROM invitations WHERE invitee=$1 AND project=ANY($2::uuid[])',
+        [inv.invitee, subtree]);
+      const affected = await affectedAccounts(tx, [doc]);
+      return [...new Set([inv.inviter, inv.invitee, ...affected])];
+    }
+    const doc = await one(tx, 'SELECT id FROM documents WHERE id=$1 FOR UPDATE', [snapshot.project]);
+    requireThat(doc, 404, '邀请不存在或已失效');
+    const inv = await one(tx,
+      'SELECT id,project,inviter,invitee,role FROM invitations WHERE id=$1 FOR UPDATE', [id]);
+    requireThat(inv && inv.project === doc.id, 404, '邀请不存在或已失效');
+    checkInvitationActor(inv, me, action);
+    await tx.query('DELETE FROM invitations WHERE id=$1', [id]);
+    return [inv.inviter, inv.invitee];
+  });
+  notify(targets);
+  res.json({ ok: true });
+});
+
 const roleRank = { viewer: 1, editor: 2 };
 
 async function docStub(tx, id) {
@@ -405,7 +569,9 @@ async function accessInfo(tx, doc, account) {
   return { ancestors, byDoc, role, directRole, inheritedRole };
 }
 async function load(tx, id, account, lock = false) {
-  const doc = await one(tx, `SELECT *, ${dataBytes} AS data_bytes FROM documents d
+  const doc = await one(tx, `SELECT d.id,d.owner,d.shared,d.parent_id,d.data,d.clocks,d.revision,d.updated_at,
+    d.phase,d.start_date::text AS start_date,d.end_date::text AS end_date,
+    ${dataBytes} AS data_bytes FROM documents d
     WHERE d.id=$1${lock ? ' FOR UPDATE' : ''}`, [z.uuid().parse(id)]);
   requireThat(doc, 404, '行程不存在或访问权限已取消');
   const info = await accessInfo(tx, doc, account);
@@ -432,6 +598,21 @@ async function treeDocIds(tx, doc) {
     SELECT d.id FROM documents d JOIN tree t ON d.parent_id=t.id
   ) SELECT id FROM tree`, [rootId]);
   return rows.map(row => row.id);
+}
+async function subtreeDocIds(tx, docId) {
+  const { rows } = await tx.query(`WITH RECURSIVE tree(id) AS (
+    SELECT id FROM documents WHERE id=$1
+    UNION
+    SELECT d.id FROM documents d JOIN tree t ON d.parent_id=t.id
+  ) SELECT id FROM tree ORDER BY id`, [z.uuid().parse(docId)]);
+  return rows.map(row => row.id);
+}
+async function lockSubtree(tx, docId) {
+  const ids = await subtreeDocIds(tx, docId);
+  if (ids.length) {
+    await tx.query('SELECT id FROM documents WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE', [ids]);
+  }
+  return ids;
 }
 async function affectedAccounts(tx, docs) {
   const accountIds = new Set();
@@ -502,6 +683,7 @@ const visibleCte = `WITH RECURSIVE member_docs AS (
 async function loadVisible(tx, account, { full = false } = {}) {
   const columns = full
     ? `d.id,d.owner,d.shared,d.parent_id,d.data,d.revision,d.updated_at,
+      d.phase,d.start_date::text AS start_date,d.end_date::text AS end_date,
       d.data->>'title' AS title, ${dataBytes} AS data_bytes,
       jsonb_array_length(d.data->'routes') AS count,a.username AS creator,
       m.role AS direct_role,(mf.id IS NOT NULL) AS has_members_self`
@@ -736,6 +918,11 @@ app.get('/api/projects', async (req, res) => {
       creator: row.creator, parentId: info.parentId, collaborative: info.collaborative,
       inheritedRole: info.inheritedRole,
       referenceIds: row.shared ? [] : (refs.get(row.id) ?? []),
+      ...(row.shared ? {} : {
+        phase: row.phase ?? null,
+        startDate: row.start_date ?? null,
+        endDate: row.end_date ?? null,
+      }),
     }, tiles.get(row.id)?.bytes ?? 0));
   }
   res.json({ username, role, storage, projects });
@@ -752,7 +939,8 @@ app.post('/api/projects', async (req, res) => {
       requireThat(!parent.shared, 400, '仅完整项目可包含子项目');
     }
     await checkQuota(db, req.user.id, await documentBytes(db, data));
-    await db.query('INSERT INTO documents (id,owner,shared,data,parent_id) VALUES ($1,$2,false,$3,$4)',
+    await db.query(`INSERT INTO documents (id,owner,shared,data,parent_id,phase)
+      VALUES ($1,$2,false,$3,$4,'planning')`,
       [id, req.user.id, JSON.stringify(data), parentId]);
     const created = await docStub(db, id);
     targets = [...new Set([req.user.id, ...await affectedAccounts(db, [created])])];
@@ -774,6 +962,11 @@ app.get('/api/projects/:id', async (req, res) => {
     members: doc.role === 'owner' ? await directMembersOf(db, doc.id) : [],
     parentId: meta.parentId, collaborative: meta.collaborative,
     inheritedRole: meta.inheritedRole, referenceIds: meta.referenceIds,
+    ...(doc.shared ? {} : {
+      phase: doc.phase ?? null,
+      startDate: doc.start_date ?? null,
+      endDate: doc.end_date ?? null,
+    }),
   };
   if (doc.role === 'owner') payload.inheritedMembers = await inheritedMembersOf(db, doc);
   res.json(payload);
@@ -928,6 +1121,16 @@ mutate('/rename', async (tx, doc, body) => {
   await updateWithQuota(tx, doc, { ...doc.data, title }, clocks);
   return { id: doc.id, title };
 });
+mutate('/schedule', async (tx, doc, body) => {
+  requireThat(!doc.shared, 400, '仅完整项目可设置日程');
+  const input = scheduleInput.parse(body);
+  requireThat(!(input.endDate && !input.startDate), 400, '设置结束日期前需要先设置开始日期');
+  requireThat(!(input.startDate && input.endDate && input.endDate < input.startDate),
+    400, '结束日期不能早于开始日期');
+  await tx.query('UPDATE documents SET phase=$2,start_date=$3,end_date=$4 WHERE id=$1',
+    [doc.id, input.phase, input.startDate, input.endDate]);
+  return { ok: true };
+});
 mutate('/share', async (tx, doc, body, _targets, syncs) => {
   requireThat(!doc.shared, 400, '请从个人行程中选择路段');
   checkVersion(doc, body);
@@ -949,6 +1152,7 @@ mutate('/members', async (tx, doc, body, targets) => {
   const input = z.object({ username, role: z.enum(['editor','viewer']).nullable() }).parse(body);
   const member = await one(tx, 'SELECT id FROM accounts WHERE username=$1', [input.username]);
   requireThat(member && member.id !== doc.owner, 400, '请输入其他已注册用户的用户名');
+  const subtree = await lockSubtree(tx, doc.id);
   targets.push(member.id);
   if (input.role) {
     await tx.query(`INSERT INTO members VALUES ($1,$2,$3) ON CONFLICT(doc,account)
@@ -959,6 +1163,8 @@ mutate('/members', async (tx, doc, body, targets) => {
     await tx.query(`DELETE FROM links WHERE segment=$1 AND project IN
       (SELECT id FROM documents WHERE owner=$2)`, [doc.id, member.id]);
   }
+  await tx.query('DELETE FROM invitations WHERE invitee=$1 AND project=ANY($2::uuid[])',
+    [member.id, subtree]);
   return {};
 });
 mutate('/links', async (tx, doc, body) => {
@@ -1018,6 +1224,9 @@ app.delete('/api/projects/:id', async (req, res) => {
       const children = await one(tx, 'SELECT id FROM documents WHERE parent_id=$1 LIMIT 1', [doc.id]);
       requireThat(!children, 409, '请先删除子项目');
       const targets = new Set(await affectedAccounts(tx, [doc]));
+      const { rows: pendingInvitees } = await tx.query(
+        'SELECT DISTINCT invitee FROM invitations WHERE project=$1', [doc.id]);
+      for (const row of pendingInvitees) targets.add(row.invitee);
       if (doc.shared) {
         const linkers = await tx.query(
           'SELECT DISTINCT d.owner FROM links l JOIN documents d ON d.id=l.project WHERE l.segment=$1',

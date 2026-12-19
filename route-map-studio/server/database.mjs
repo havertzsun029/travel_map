@@ -33,6 +33,9 @@ const schema = `
     updated_at timestamptz NOT NULL DEFAULT now()
   );
   ALTER TABLE documents ADD COLUMN IF NOT EXISTS parent_id uuid REFERENCES documents(id) ON DELETE RESTRICT;
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS phase text CHECK (phase IN ('planning','traveling','completed'));
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS start_date date;
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS end_date date;
   CREATE INDEX IF NOT EXISTS documents_parent ON documents(parent_id);
   CREATE TABLE IF NOT EXISTS members (
     doc uuid REFERENCES documents, account uuid REFERENCES accounts,
@@ -85,6 +88,27 @@ const schema = `
     PRIMARY KEY (slug, tile_key)
   );
   CREATE INDEX IF NOT EXISTS cover_tiles_key ON cover_tiles (tile_key);
+  CREATE TABLE IF NOT EXISTS wishes (
+    id uuid PRIMARY KEY,
+    account uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
+    note text NOT NULL DEFAULT '' CHECK (char_length(note) <= 500),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS wishes_account_idx ON wishes (account, created_at, id);
+  CREATE TABLE IF NOT EXISTS invitations (
+    id uuid PRIMARY KEY,
+    project uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    inviter uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    invitee uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    role text NOT NULL CHECK (role IN ('editor','viewer')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (inviter <> invitee)
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS invitations_project_invitee_idx ON invitations (project, invitee);
+  CREATE INDEX IF NOT EXISTS invitations_invitee_idx ON invitations (invitee, created_at);
+  CREATE INDEX IF NOT EXISTS invitations_inviter_idx ON invitations (inviter, created_at);
 `;
 
 export function resolveTileCacheDir() {

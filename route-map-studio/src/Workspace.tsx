@@ -27,7 +27,11 @@ export type WorkspaceProps = {
   refreshList: () => Promise<void>;
   backTitle?: string;
   goBack?: () => Promise<void>;
+  toolRequest?: WorkspaceToolRequest;
 };
+
+export type WorkspaceTool = 'route' | 'style' | 'hud' | 'export';
+export type WorkspaceToolRequest = { id: string; tool: WorkspaceTool; nonce: number };
 
 export default function Workspace() {
   useUiTheme();
@@ -41,11 +45,13 @@ export default function Workspace() {
   const [busy, setBusy] = useState(false);
   const [footprintsOpen, setFootprintsOpen] = useState(false);
   const [liveTick, setLiveTick] = useState(0);
+  const [toolRequest, setToolRequest] = useState<WorkspaceToolRequest>();
+  const toolNonce = useRef(0);
   const [, redraw] = useState(0);
   const listVersion = useRef(0);
   const [backTitle, setBackTitle] = useState<string>();
   const historyRef = useRef<HistoryEntry[]>([]);
-  const openRef = useRef<(id?: string, fromBack?: boolean) => Promise<void>>();
+  const openRef = useRef<(id?: string, fromBack?: boolean, tool?: WorkspaceTool) => Promise<void>>();
 
   const refreshList = useCallback(async () => {
     const version = ++listVersion.current;
@@ -63,6 +69,7 @@ export default function Workspace() {
     active.current?.dispose();
     active.current = undefined;
     setSession(undefined);
+    setToolRequest(undefined);
     historyRef.current = [];
     setBackTitle(undefined);
   }, []);
@@ -123,8 +130,9 @@ export default function Workspace() {
     };
   }, [loggedIn, refreshList, signOut]);
 
-  async function open(id?: string, fromBack = false) {
+  async function open(id?: string, fromBack = false, tool?: WorkspaceTool) {
     setError('');
+    setToolRequest(undefined);
     const current = active.current;
     const fromId = current?.doc.id;
     const attempt = ++navVersion.current;
@@ -167,6 +175,7 @@ export default function Workspace() {
         active.current?.dispose();
         active.current = editor;
         setSession(editor);
+        if (tool) setToolRequest({ id, tool, nonce: ++toolNonce.current });
         if (fromBack) {
           if (historyRef.current.at(-1)?.id === id) historyRef.current.pop();
         } else if (fromId && fromId !== id) {
@@ -249,7 +258,7 @@ export default function Workspace() {
 
   if (!loggedIn) return <CoverShowcase onAuthenticated={() => setLoggedIn(true)} />;
   if (session) return <>
-    <App key={session.doc.id} workspace={{ session, library, online, open, refreshList, backTitle, goBack }} />
+    <App key={session.doc.id} workspace={{ session, library, online, open, refreshList, backTitle, goBack, toolRequest }} />
     {error && <button type="button" role="alert"
       className="fixed inset-x-[5%] bottom-[5%] z-[100] rounded-md border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 text-[var(--ui-danger)]"
       onClick={() => setError('')}>{error} ×</button>}
@@ -265,7 +274,9 @@ export default function Workspace() {
     onOpenSource={openFootprintSource} />;
 
   return <Dashboard library={library} online={online} busy={busy} error={error}
+    liveTick={liveTick}
     onClearError={() => setError('')} onRefresh={refreshList} onOpenProject={open}
+    onCreateTool={(id, tool) => open(id, false, tool)}
     onCreateBlank={() => create('blank')} onCreateSample={() => create('hk')} onLogout={logout}
     onOpenFootprints={() => { setError(''); setFootprintsOpen(true); }} />;
 }

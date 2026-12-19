@@ -1,19 +1,22 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  ChevronDown, ChevronRight, Footprints, HardDrive, Link2, Lock, LogOut, Map as MapIcon, Menu, Moon, MoreHorizontal,
-  Pencil, Plus, Search, Share2, Shield, Sun, Trash2, Users, X,
+  CalendarDays, ChevronDown, ChevronRight, GitBranch, HardDrive, Lock, LogOut, Menu, Moon, MoreHorizontal,
+  Pencil, Plus, Search, Sun, Trash2, X,
 } from 'lucide-react';
 import {
-  deleteProject, fetchAdminUsers, fetchFriends, formatBytes, removeFriend, renameProject, requestFriend,
+  api, deleteProject, fetchAdminUsers, fetchFriends, formatBytes, removeFriend, renameProject, requestFriend,
   respondFriend, updateAdminSettings, updateUserQuota, updateUserRole,
   type AdminUsersPayload, type FriendsPayload, type Library, type StorageSummary, type Summary,
 } from '../cloud';
 import { useUiTheme } from '../theme';
 import RouteThumbnail from './RouteThumbnail';
 import { ancestorPath, buildProjectTree, titleOf, type ProjectCompare } from './projectTree';
+import { LibraryNav, isDashboardView, isLibraryView, isMapToolView, type DashboardView, type LibraryNavCounts, type MapTool } from './LibraryNav';
+import ScheduleDialog, { projectScheduleLabel } from './ScheduleDialog';
+import { LibraryViews } from './LibraryViews';
 import './project-ui.css';
 
-interface DashboardProps {
+export interface DashboardProps {
   library: Library;
   online: boolean;
   busy: boolean;
@@ -25,6 +28,8 @@ interface DashboardProps {
   onCreateSample: () => Promise<void>;
   onLogout: () => Promise<void>;
   onOpenFootprints: () => void;
+  onCreateTool: (id: string, tool: MapTool) => Promise<void>;
+  liveTick: number;
 }
 
 const GB = 1024 ** 3;
@@ -41,9 +46,104 @@ const problem = (error: unknown) => error instanceof Error ? error.message : '�
 const ratio = (used: number, quota: number) => quota > 0 ? Math.max(0, used / quota) : 0;
 const date = (value: string) => Number.isFinite(Date.parse(value)) ? dateFormat.format(new Date(value)) : '—';
 
-type View = 'owned' | 'shared' | 'legacy' | 'friends' | 'admin';
 type Sort = 'recent' | 'size' | 'name';
 type ProjectAction = { kind: 'rename' | 'delete'; project: Summary };
+type SubprojectEntry = { project: Summary; depth: number; path: string; parent: Summary };
+type SubprojectGroup = { root: Summary; items: SubprojectEntry[] };
+
+const VIEW_TITLES: Record<DashboardView, string> = {
+  owned: '我的项目',
+  shared: '与我共享',
+  legacy: '共享路段',
+  friends: '好友列表',
+  admin: '管理员控制台',
+  planning: '规划中',
+  traveling: '旅行中',
+  completed: '已完成',
+  children: '多级子项目',
+  timeline: '旅行时间轴',
+  stats: '旅行统计',
+  wishes: '愿望地点',
+  invites: '项目邀请',
+  references: '项目引用',
+  route: '路线编辑',
+  style: '地图样式',
+  hud: '海报制作',
+  export: '图片与矢量导出',
+};
+
+const TOOL_DESCRIPTION: Record<MapTool, string> = {
+  route: '选择一个本人完整项目，直接在编辑器中继续绘制和调整路线。',
+  style: '选择一个本人完整项目，直接在编辑器中调整底图、配色与标注样式。',
+  hud: '选择一个本人完整项目，直接在编辑器中制作海报。',
+  export: '选择一个本人完整项目，直接在编辑器中导出高清图片或矢量文件。',
+};
+
+const noChildren = new Map<string, Summary[]>();
+
+function collectSubprojects(tree: ReturnType<typeof buildProjectTree>): SubprojectGroup[] {
+  const groups: SubprojectGroup[] = [];
+  function walk(parent: Summary, depth: number, items: SubprojectEntry[]) {
+    for (const child of tree.children.get(parent.id) ?? []) {
+      items.push({
+        project: child,
+        depth,
+        path: ancestorPath(child, tree.byId),
+        parent,
+      });
+      walk(child, depth + 1, items);
+    }
+  }
+  for (const root of tree.roots) {
+    const items: SubprojectEntry[] = [];
+    walk(root, 1, items);
+    if (items.length) groups.push({ root, items });
+  }
+  return groups;
+}
+
+const inviteRequests = new Map<string, Promise<number | null>>();
+
+function loadInviteCount(username: string, liveTick: number): Promise<number | null> {
+  const key = `${username}|${liveTick}`;
+  const existing = inviteRequests.get(key);
+  if (existing) return existing;
+  const request = api<{ incoming?: unknown[] }>('/invitations')
+    .then(result => Array.isArray(result?.incoming) ? result.incoming.length : 0)
+    .catch(() => null);
+  inviteRequests.set(key, request);
+  void request.finally(() => {
+    if (inviteRequests.get(key) === request) inviteRequests.delete(key);
+  });
+  return request;
+}
+
+const navStorageKey = (username: string) => `routemap.dashboard.view.v1:${username}`;
+
+function readNavView(username: string): DashboardView | null {
+  if (!username) return null;
+  try {
+    const saved = localStorage.getItem(navStorageKey(username));
+    return isDashboardView(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeNavView(username: string, view: DashboardView) {
+  if (!username) return;
+  try {
+    localStorage.setItem(navStorageKey(username), view);
+  } catch {
+    // Keep navigation available when storage is disabled.
+  }
+}
+
+function initialDashboardView(library: Library): DashboardView {
+  const saved = readNavView(library.username);
+  if (saved && (saved !== 'admin' || library.role === 'admin')) return saved;
+  return 'owned';
+}
 
 function Avatar({ username }: { username: string }) {
   return <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-[var(--ui-accent-soft)] text-sm font-semibold">
@@ -85,12 +185,13 @@ function Dialog({ title, children, onClose, busy, wide }: {
   </dialog>;
 }
 
-function ChildRow({ project, childrenMap, disabled, openProject, edit }: {
+function ChildRow({ project, childrenMap, disabled, openProject, edit, schedule }: {
   project: Summary;
   childrenMap: Map<string, Summary[]>;
   disabled: boolean;
   openProject: (id: string) => void;
   edit: (kind: ProjectAction['kind'], project: Summary) => void;
+  schedule: (project: Summary) => void;
 }) {
   const [childrenOpen, setChildrenOpen] = useState(false);
   const children = childrenMap.get(project.id) ?? [];
@@ -108,6 +209,10 @@ function ChildRow({ project, childrenMap, disabled, openProject, edit }: {
         {project.role === 'viewer' && <Lock size={11} className="project-tree-lock" aria-label="只读" />}
       </button>
       {project.role === 'owner' && <>
+        {!project.shared && <button type="button" className="project-card-tree-action" disabled={disabled}
+          title="状态与日期" aria-label={`编辑 ${title} 的状态与日期`} onClick={() => schedule(project)}>
+          <CalendarDays size={12} />
+        </button>}
         <button type="button" className="project-card-tree-action" disabled={disabled}
           title="重命名" aria-label={`重命名 ${title}`} onClick={() => edit('rename', project)}>
           <Pencil size={12} />
@@ -120,16 +225,17 @@ function ChildRow({ project, childrenMap, disabled, openProject, edit }: {
     </div>
     {childrenOpen && children.length > 0 && <ul className="project-card-tree-children">
       {children.map(child => <ChildRow key={child.id} project={child} childrenMap={childrenMap}
-        disabled={disabled} openProject={openProject} edit={edit} />)}
+        disabled={disabled} openProject={openProject} edit={edit} schedule={schedule} />)}
     </ul>}
   </li>;
 }
 
-function ProjectCard({ project, disabled, openProject, edit, childrenMap, path }: {
+function ProjectCard({ project, disabled, openProject, edit, schedule, childrenMap, path }: {
   project: Summary;
   disabled: boolean;
   openProject: (id: string) => void;
   edit: (kind: ProjectAction['kind'], project: Summary) => void;
+  schedule: (project: Summary) => void;
   childrenMap: Map<string, Summary[]>;
   path?: string;
 }) {
@@ -154,6 +260,7 @@ function ProjectCard({ project, disabled, openProject, edit, childrenMap, path }
   const inheritedTitle = !project.shared && project.role !== 'owner' && project.inheritedRole
     ? `继承权限：${project.inheritedRole === 'viewer' ? '只读' : '可编辑'}`
     : undefined;
+  const scheduleText = projectScheduleLabel(project);
   return <article className="relative isolate min-w-0 overflow-hidden rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface)] transition-colors hover:border-[var(--ui-border-strong)]">
     <button type="button" className="block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ui-primary)]"
       aria-label={`打开编辑器 · ${title}`} disabled={disabled} onClick={() => { setMenuOpen(false); openProject(project.id); }}>
@@ -169,6 +276,11 @@ function ProjectCard({ project, disabled, openProject, edit, childrenMap, path }
           <span>{project.days ?? 0} 天 · {project.node_count ?? 0} 站 · {project.count} 段</span>
           <time dateTime={project.updated_at} className="ml-auto">{date(project.updated_at)}</time>
         </div>
+        {scheduleText && <div className={`flex items-center gap-1 truncate text-[11px] ${muted}`}
+          title="项目状态与日期">
+          <CalendarDays size={11} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate">{scheduleText}</span>
+        </div>}
         {(project.shared || project.role !== 'owner') && <span className={`truncate text-xs ${muted}`}>@{project.creator}</span>}
       </div>
     </button>
@@ -191,6 +303,7 @@ function ProjectCard({ project, disabled, openProject, edit, childrenMap, path }
       {menuOpen && <div className="absolute right-0 top-full mt-1 grid w-32 rounded-md border border-[var(--ui-border-strong)] bg-[var(--ui-surface)] p-1 text-xs shadow-[var(--ui-shadow)]">
         <button className="studio-button justify-start" onClick={() => { setMenuOpen(false); openProject(project.id); }}>打开编辑器</button>
         {project.role === 'owner' && <>
+          {!project.shared && <button className="studio-button justify-start" onClick={() => { setMenuOpen(false); schedule(project); }}>状态与日期</button>}
           <button className="studio-button justify-start" onClick={() => { setMenuOpen(false); edit('rename', project); }}>重命名</button>
           <button className={`studio-button justify-start ${danger}`} onClick={() => { setMenuOpen(false); edit('delete', project); }}>删除行程</button>
         </>}
@@ -204,7 +317,7 @@ function ProjectCard({ project, disabled, openProject, edit, childrenMap, path }
       </button>
       {childrenOpen && <ul className="project-card-tree" aria-label={`${title} 的子项目`}>
         {children.map(child => <ChildRow key={child.id} project={child} childrenMap={childrenMap}
-          disabled={disabled} openProject={openProject} edit={edit} />)}
+          disabled={disabled} openProject={openProject} edit={edit} schedule={schedule} />)}
       </ul>}
     </div>}
   </article>;
@@ -312,10 +425,10 @@ function Admin({ onRefresh }: { onRefresh: DashboardProps['onRefresh'] }) {
 
 export default function Dashboard({
   library, online, busy, error, onClearError, onRefresh, onOpenProject, onCreateBlank, onCreateSample, onLogout,
-  onOpenFootprints,
+  onOpenFootprints, onCreateTool, liveTick,
 }: DashboardProps) {
   const [theme, , toggleTheme] = useUiTheme();
-  const [view, setView] = useState<View>('owned');
+  const [view, setView] = useState<DashboardView>(() => initialDashboardView(library));
   const [drawer, setDrawer] = useState(false);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
@@ -331,6 +444,14 @@ export default function Dashboard({
   const [newTitle, setNewTitle] = useState('');
   const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [scheduleProject, setScheduleProject] = useState<Summary>();
+  const [toolBusy, setToolBusy] = useState(false);
+  const [toolError, setToolError] = useState('');
+  const [inviteCount, setInviteCount] = useState(0);
+  const restoredAccount = useRef(library.username);
+  const inviteSeq = useRef(0);
+  const inviteAccount = useRef('');
+  const pendingNavigation = useRef<DashboardView | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -345,6 +466,51 @@ export default function Dashboard({
   }, [library, friendsRevision]);
 
   const isAdmin = library.role === 'admin';
+  useEffect(() => {
+    const username = library.username;
+    if (!username) return;
+    const pending = pendingNavigation.current;
+    if (pending) {
+      pendingNavigation.current = null;
+      restoredAccount.current = username;
+      writeNavView(username, pending);
+      setView(pending);
+      setQuery('');
+      setSort('recent');
+      setToolError('');
+      setScheduleProject(undefined);
+      return;
+    }
+    if (restoredAccount.current === username) return;
+    restoredAccount.current = username;
+    const saved = readNavView(username);
+    setView(saved && (saved !== 'admin' || library.role === 'admin') ? saved : 'owned');
+    setQuery('');
+    setSort('recent');
+    setToolError('');
+    setScheduleProject(undefined);
+  }, [library.username, library.role]);
+
+  useEffect(() => {
+    const username = library.username;
+    const seq = ++inviteSeq.current;
+    if (!username) {
+      inviteAccount.current = '';
+      setInviteCount(0);
+      return;
+    }
+    if (inviteAccount.current !== username) {
+      inviteAccount.current = username;
+      setInviteCount(0);
+    }
+    let cancelled = false;
+    void loadInviteCount(username, liveTick).then(count => {
+      if (cancelled || seq !== inviteSeq.current || count === null) return;
+      setInviteCount(count);
+    });
+    return () => { cancelled = true; };
+  }, [library.username, liveTick]);
+
   useEffect(() => {
     if (!isAdmin && view === 'admin') setView('owned');
   }, [isAdmin, view]);
@@ -364,26 +530,90 @@ export default function Dashboard({
   const legacyTree = buildProjectTree(legacyShared, compare);
   const ranking = library.projects.filter(project => project.role === 'owner')
     .sort((a, b) => (b.total_bytes ?? 0) - (a.total_bytes ?? 0));
-  const navigation: { id: View; title: string; icon: typeof MapIcon; count?: number }[] = [
-    { id: 'owned', title: '我的项目', icon: MapIcon, count: ownedTree.roots.length },
-    { id: 'shared', title: '与我共享', icon: Share2, count: sharedTree.roots.length },
-    { id: 'legacy', title: '共享路段', icon: Link2, count: legacyTree.roots.length },
-    { id: 'friends', title: '好友列表', icon: Users, count: friends.incoming.length || friends.friends.length },
-  ];
-  if (isAdmin) navigation.push({ id: 'admin', title: '管理员控制台', icon: Shield });
-  const activeView = navigation.find(item => item.id === view) ?? navigation[0];
-  const projectView = activeView.id === 'owned' || activeView.id === 'shared' || activeView.id === 'legacy';
-  const selected = activeView.id === 'owned' ? owned
-    : activeView.id === 'shared' ? sharedWithMe
-      : activeView.id === 'legacy' ? legacyShared : [];
-  const tree = activeView.id === 'owned' ? ownedTree
-    : activeView.id === 'shared' ? sharedTree : legacyTree;
+  const countByPhase = (phase: NonNullable<Summary['phase']>) =>
+    owned.filter(project => project.phase === phase).length;
+  const statusView = view === 'planning' || view === 'traveling' || view === 'completed' ? view : null;
+  const statusProjects = statusView ? owned.filter(project => project.phase === statusView) : [];
+  const activeTree = view === 'owned' ? ownedTree
+    : view === 'shared' ? sharedTree
+      : view === 'legacy' ? legacyTree : null;
+  const selected = view === 'owned' ? owned
+    : view === 'shared' ? sharedWithMe
+      : view === 'legacy' ? legacyShared
+        : statusView ? statusProjects : [];
+  const subprojectGroups = collectSubprojects(ownedTree);
+  const allSubprojects = subprojectGroups.flatMap(group => group.items);
   const searching = query.trim().length > 0;
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const projects = searching
     ? [...selected].filter(project => titleOf(project).toLocaleLowerCase().includes(normalizedQuery)).sort(compare)
-    : tree.roots;
-  const disabled = busy || saving;
+    : activeTree ? activeTree.roots : [...selected].sort(compare);
+  const childrenGroups = subprojectGroups
+    .map(group => ({
+      root: group.root,
+      items: searching
+        ? group.items.filter(({ project, path }) =>
+          titleOf(project).toLocaleLowerCase().includes(normalizedQuery)
+          || path.toLocaleLowerCase().includes(normalizedQuery))
+        : group.items,
+    }))
+    .filter(group => group.items.length > 0);
+  const childrenList = childrenGroups.flatMap(group => group.items);
+  const isProjectList = view === 'owned' || view === 'shared' || view === 'legacy' || Boolean(statusView);
+  const projectView = isProjectList || view === 'children';
+  const libraryView = isLibraryView(view) ? view : null;
+  const toolView = isMapToolView(view) ? view : null;
+  const headerCount = isProjectList
+    ? searching ? projects.length : activeTree ? activeTree.roots.length : selected.length
+    : view === 'children' ? childrenList.length : undefined;
+  const counts: LibraryNavCounts = {
+    owned: ownedTree.roots.length,
+    planning: countByPhase('planning'),
+    traveling: countByPhase('traveling'),
+    completed: countByPhase('completed'),
+    children: allSubprojects.length,
+    friends: friends.incoming.length || friends.friends.length,
+    shared: sharedTree.roots.length,
+    legacy: legacyTree.roots.length,
+    invites: inviteCount,
+  };
+  const disabled = busy || saving || toolBusy;
+  const searchLabel = view === 'children' ? '定位子项目' : '搜索行程标题';
+  const searchPlaceholder = view === 'children' ? '定位子项目（名称或上级路径）…' : '搜索行程标题…';
+  const toolProjects = toolView ? [...owned].sort(compare) : [];
+
+  function selectView(next: DashboardView) {
+    setView(next);
+    setDrawer(false);
+    setActionError('');
+    setToolError('');
+    if (library.username) writeNavView(library.username, next);
+    else pendingNavigation.current = next;
+  }
+
+  function openSchedule(project: Summary) {
+    if (disabled || project.shared || project.role !== 'owner') return;
+    setActionError('');
+    setScheduleProject(project);
+  }
+
+  async function openToolFor(projectId: string) {
+    if (!toolView || disabled) return;
+    const project = owned.find(item => item.id === projectId);
+    if (!project) {
+      setToolError('该项目不可用，请选择本人完整项目');
+      return;
+    }
+    setToolBusy(true);
+    setToolError('');
+    try {
+      await onCreateTool(project.id, toolView);
+    } catch (err) {
+      setToolError(problem(err));
+    } finally {
+      setToolBusy(false);
+    }
+  }
 
   function edit(kind: ProjectAction['kind'], project: Summary) {
     setActionError('');
@@ -439,7 +669,7 @@ export default function Dashboard({
     </header>
     {drawer && <button type="button" onClick={() => setDrawer(false)} aria-label="关闭导航"
       className="absolute inset-x-0 bottom-0 top-12 z-20 bg-[var(--ui-bg)] opacity-70 md:hidden" />}
-    <aside id="dashboard-sidebar" className={`${drawer ? 'flex' : 'hidden'} absolute bottom-0 left-0 top-12 z-30 w-[244px] shrink-0 flex-col overflow-y-auto border-r bg-[var(--ui-surface)] md:static md:flex ${divider}`}
+    <aside id="dashboard-sidebar" className={`${drawer ? 'flex' : 'hidden'} absolute bottom-0 left-0 top-12 z-30 w-[244px] shrink-0 flex-col overflow-hidden border-r bg-[var(--ui-surface)] md:static md:flex ${divider}`}
       onKeyDown={event => { if (event.key === 'Escape') setDrawer(false); }}>
       <div className={`hidden h-14 shrink-0 items-center justify-between gap-2 border-b px-4 md:flex ${divider}`}>{brand}{themeButton}</div>
       <div className={`flex min-w-0 items-center gap-2.5 border-b px-4 py-4 ${divider}`}>
@@ -449,22 +679,12 @@ export default function Dashboard({
           className={`h-1.5 w-1.5 shrink-0 rounded-full ${online ? 'bg-[var(--ui-success)]' : 'bg-[var(--ui-text-subtle)]'}`} />
         {isAdmin && <span className={`rounded-md bg-[var(--ui-surface-3)] px-1.5 py-0.5 text-[9px] font-semibold tracking-wide ${muted}`}>ADMIN</span>}
       </div>
-      <nav aria-label="个人工作台" className="grid gap-1 p-3">
-        {navigation.map(item => <button key={item.id} type="button" aria-current={activeView.id === item.id ? 'page' : undefined}
-          className={`flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-left text-sm hover:bg-[var(--ui-surface-2)] ${activeView.id === item.id ? 'bg-[var(--ui-accent-soft)] font-semibold' : muted}`}
-          onClick={() => { setView(item.id); setDrawer(false); }}>
-          <item.icon size={16} /><span className="flex-1">{item.title}</span>
-          {item.count !== undefined && <span className={`rounded-md px-1.5 py-0.5 text-xs tabular-nums ${item.id === 'friends' && friends.incoming.length ? 'bg-[var(--ui-primary)] text-[var(--ui-primary-fg)]' : muted}`}>
-            {item.count}
-          </span>}
-        </button>)}
-        <button type="button"
-          className={`flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-left text-sm hover:bg-[var(--ui-surface-2)] ${muted}`}
-          onClick={() => { setDrawer(false); onOpenFootprints(); }}>
-          <Footprints size={16} /><span className="flex-1">全球足迹</span>
-        </button>
-      </nav>
-      <section aria-label="个人存储空间" className={`mt-auto border-t p-4 text-xs tabular-nums ${divider}`}>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <LibraryNav view={view} onSelect={selectView} isAdmin={isAdmin} counts={counts}
+          highlightFriends={friends.incoming.length > 0}
+          onOpenFootprints={() => { setDrawer(false); onOpenFootprints(); }} />
+      </div>
+      <section aria-label="个人存储空间" className={`max-h-[46%] shrink-0 overflow-y-auto border-t p-4 text-xs tabular-nums ${divider}`}>
         <h2 className="flex items-center gap-2 font-semibold"><HardDrive size={15} />个人存储空间
           <span className={`ml-auto ${muted}`}>{(usage * 100).toFixed(1)}%</span>
         </h2>
@@ -483,15 +703,15 @@ export default function Dashboard({
 
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <header className={`flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-[var(--ui-surface)] px-4 py-2 lg:px-6 ${divider}`}>
-        <h1 className="flex items-center gap-2 text-sm font-semibold">{activeView.title}
-          {projectView && <span className={`text-xs font-normal tabular-nums ${muted}`}>
-            {searching ? projects.length : tree.roots.length}
+        <h1 className="flex items-center gap-2 text-sm font-semibold">{VIEW_TITLES[view]}
+          {projectView && headerCount !== undefined && <span className={`text-xs font-normal tabular-nums ${muted}`}>
+            {headerCount}
           </span>}
         </h1>
         {projectView && <div className="flex flex-wrap items-center gap-2">
           <label className={`flex items-center gap-1.5 focus-within:border-[var(--ui-primary)] focus-within:ring-1 focus-within:ring-[var(--ui-primary)] ${input}`}>
             <Search size={14} className={muted} />
-            <input type="search" aria-label="搜索行程标题" placeholder="搜索行程标题…" value={query}
+            <input type="search" aria-label={searchLabel} placeholder={searchPlaceholder} value={query}
               onChange={event => setQuery(event.target.value)} className="w-[min(8rem,34vw)] min-w-0 bg-transparent text-xs outline-none" />
           </label>
           <select aria-label="排序方式" value={sort} onChange={event => setSort(event.target.value as Sort)}
@@ -501,7 +721,7 @@ export default function Dashboard({
           <button className={button} disabled={disabled} onClick={() => void onCreateSample()}>香港示例</button>
           <button className={primary} disabled={disabled} onClick={() => void onCreateBlank()}><Plus size={15} />新建行程</button>
         </div>}
-        {activeView.id === 'friends' && <form className="flex flex-wrap gap-2" onSubmit={event => {
+        {view === 'friends' && <form className="flex flex-wrap gap-2" onSubmit={event => {
           event.preventDefault();
           if (!account.trim()) return;
           void changeFriend(async () => {
@@ -523,16 +743,112 @@ export default function Dashboard({
         <button className={button} onClick={() => setShowStorage(true)}>查看空间明细</button>
       </div>}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {projectView && (projects.length ? <div className="grid grid-cols-1 items-start gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3 lg:p-6 xl:grid-cols-4">
+        {libraryView && <LibraryViews view={libraryView} library={library} liveTick={liveTick}
+          onRefresh={onRefresh} onOpenProject={onOpenProject} />}
+        {toolView && <div className="p-4 lg:p-6">
+          <p className={`m-0 max-w-2xl text-xs leading-relaxed ${muted}`}>{TOOL_DESCRIPTION[toolView]}</p>
+          {toolBusy && <p role="status" className={`mb-0 mt-2 text-xs ${muted}`}>正在打开编辑器…</p>}
+          {toolError && <p role="alert" className={`mb-0 mt-2 rounded-md bg-[var(--ui-danger-soft)] px-2.5 py-1.5 text-xs ${danger}`}>{toolError}</p>}
+          {owned.length === 0 ? <div role="status" className={`mt-4 text-sm ${muted}`}>
+            <p className="m-0">暂无可用的本人完整项目，先新建行程后再从这里进入。</p>
+            <button type="button" className={`${button} mt-3`} disabled={disabled}
+              onClick={() => void onCreateBlank()}>新建行程</button>
+          </div> : <div className="mt-3 grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {toolProjects.map(project => {
+              const title = titleOf(project);
+              const path = ancestorPath(project, ownedTree.byId);
+              return <article key={project.id} className="relative isolate min-w-0 overflow-hidden rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface)] transition-colors hover:border-[var(--ui-border-strong)]">
+                <button type="button" className="block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ui-primary)] disabled:cursor-default disabled:opacity-60"
+                  disabled={disabled} aria-label={`用 ${title} 进入${VIEW_TITLES[toolView]}`}
+                  title={`点击用「${title}」进入${VIEW_TITLES[toolView]}`}
+                  onClick={() => void openToolFor(project.id)}>
+                  <RouteThumbnail preview={project.preview} themeId={project.theme_id} title={title} />
+                  <div className="grid gap-1 p-3">
+                    <div className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium" title={title}>{title}</span>
+                      <span className="shrink-0 rounded-md bg-[var(--ui-surface-2)] px-1.5 py-0.5 text-[11px]"
+                        title="仅列出本人完整项目">所有者</span>
+                    </div>
+                    {path && <span className={`truncate text-[11px] ${muted}`} title={path}>上级：{path}</span>}
+                    <div className={`flex flex-wrap justify-between gap-x-2 text-xs tabular-nums ${muted}`}>
+                      <span>{project.days ?? 0} 天 · {project.node_count ?? 0} 站 · {project.count} 段</span>
+                      <span>{formatBytes(project.total_bytes ?? 0)}</span>
+                    </div>
+                  </div>
+                </button>
+                {toolBusy && <span className="pointer-events-none absolute inset-0 bg-[var(--ui-bg)] opacity-25" aria-hidden="true" />}
+              </article>;
+            })}
+          </div>}
+        </div>}
+        {view === 'children' && <div className="p-4 lg:p-6">
+          {childrenGroups.length ? <div className="library-subproject-groups" role="group" aria-label="多级子项目列表">
+            {childrenGroups.map(({ root, items }) => {
+              const rootTitle = titleOf(root);
+              return <section key={root.id} className="library-subproject-group" aria-label={`${rootTitle} 的子项目`}>
+                <div className="library-subproject-group-head">
+                  <GitBranch size={13} className="shrink-0" aria-hidden="true" />
+                  <h2 className="library-subproject-group-title" title={rootTitle}>{rootTitle}</h2>
+                  <span className="library-subproject-group-count" title={`${items.length} 个子项目`}>{items.length}</span>
+                </div>
+                <ul className="library-subprojects">
+                  {items.map(({ project, depth, path, parent }) => {
+                    const title = titleOf(project);
+                    const schedule = projectScheduleLabel(project);
+                    const branchCount = Math.min(4, Math.max(1, depth));
+                    return <li key={project.id}>
+                      <div className="library-subproject-row">
+                        <span className="library-subproject-branches" aria-hidden="true">
+                          {Array.from({ length: branchCount }, (_, index) => <span key={index}
+                            className={`library-subproject-branch${index === branchCount - 1 ? ' is-elbow' : ' is-line'}`} />)}
+                        </span>
+                        <button type="button" className="library-subproject-main" disabled={disabled}
+                          aria-label={`打开编辑器 · ${title}`} title={title}
+                          onClick={() => void onOpenProject(project.id)}>
+                          <span className="library-subproject-text">
+                            <span className="library-subproject-title">{title}</span>
+                            <span className="library-subproject-path" title={path}>
+                              上级：{path || titleOf(parent)}{schedule ? ` · ${schedule}` : ''}
+                            </span>
+                          </span>
+                        </button>
+                        <div className="library-subproject-actions">
+                          {!project.shared && project.role === 'owner' && <button type="button"
+                            className="library-subproject-action" disabled={disabled} title="状态与日期"
+                            aria-label={`编辑 ${title} 的状态与日期`} onClick={() => openSchedule(project)}>
+                            <CalendarDays size={12} aria-hidden="true" /><span>状态</span>
+                          </button>}
+                          <button type="button" className="library-subproject-action" disabled={disabled}
+                            title={`打开父级项目「${titleOf(parent)}」，在编辑器项目导航中新建子项目`}
+                            aria-label={`打开父级 ${titleOf(parent)} 新建子项目`}
+                            onClick={() => void onOpenProject(parent.id)}>
+                            <Plus size={12} aria-hidden="true" /><span>到父级新建子项目</span>
+                          </button>
+                        </div>
+                      </div>
+                    </li>;
+                  })}
+                </ul>
+              </section>;
+            })}
+          </div> : <p className={`text-sm ${muted}`}>{searching ? '没有匹配的子项目。' : !library.username
+            ? '正在加载行程…' : '暂无子项目。可在项目编辑器的项目导航中新建子项目，或从父级项目创建。'}</p>}
+        </div>}
+        {isProjectList && (projects.length ? <div className="grid grid-cols-1 items-start gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3 lg:p-6 xl:grid-cols-4">
           {projects.map(project => <ProjectCard key={project.id} project={project} disabled={disabled}
-            openProject={id => void onOpenProject(id)} edit={edit} childrenMap={tree.children}
-            path={searching && project.parentId && tree.byId.has(project.parentId)
-              ? ancestorPath(project, tree.byId) || undefined : undefined} />)}
+            openProject={id => void onOpenProject(id)} edit={edit} schedule={openSchedule}
+            childrenMap={statusView || searching ? noChildren : activeTree?.children ?? noChildren}
+            path={statusView || searching
+              ? ancestorPath(project, statusView ? ownedTree.byId : activeTree?.byId ?? ownedTree.byId) || undefined
+              : undefined} />)}
         </div> : <p className={`p-6 text-sm ${muted}`}>{query.trim() ? '没有匹配的行程。' : !library.username
-          ? '正在加载行程…' : activeView.id === 'owned' ? '创建行程或打开香港示例，开始绘制路线。'
-            : activeView.id === 'shared' ? '暂无他人共享的项目。'
-              : '暂无共享路段。'}</p>)}
-        {activeView.id === 'friends' && <div className="mx-auto grid max-w-5xl gap-6 p-4 lg:p-6">
+          ? '正在加载行程…' : view === 'owned' ? '创建行程或打开香港示例，开始绘制路线。'
+            : view === 'shared' ? '暂无他人共享的项目。'
+              : view === 'legacy' ? '暂无共享路段。'
+                : statusView === 'planning' ? '暂无规划中的行程。'
+                  : statusView === 'traveling' ? '暂无旅行中的行程。'
+                    : '暂无已完成的行程。'}</p>)}
+        {view === 'friends' && <div className="mx-auto grid max-w-5xl gap-6 p-4 lg:p-6">
           {friendNotice && <p role={friendNotice.error ? 'alert' : 'status'}
             className={`rounded-md px-3 py-2 text-sm ${friendNotice.error ? 'bg-[var(--ui-danger-soft)] ' + danger : 'bg-[var(--ui-accent-soft)]'}`}>
             {friendNotice.text}
@@ -580,7 +896,7 @@ export default function Dashboard({
             </div>)}
           </section>}
         </div>}
-        {activeView.id === 'admin' && isAdmin && <Admin onRefresh={onRefresh} />}
+        {view === 'admin' && isAdmin && <Admin onRefresh={onRefresh} />}
       </div>
     </div>
     {projectAction ? <Dialog key="project" title={projectAction.kind === 'rename' ? '重命名行程' : '删除行程'}
@@ -615,5 +931,7 @@ export default function Dashboard({
         </li>)}
       </ol> : <p className="text-sm">暂无占用个人空间的行程。</p>}
     </Dialog>}
+    {scheduleProject && <ScheduleDialog key={scheduleProject.id} project={scheduleProject}
+      busy={disabled} onClose={() => setScheduleProject(undefined)} onSaved={onRefresh} />}
   </main>;
 }
