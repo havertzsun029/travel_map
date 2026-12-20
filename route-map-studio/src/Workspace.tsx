@@ -5,6 +5,7 @@ import { createBlankProject, createHongKongSample } from './presets/samples';
 import CoverShowcase from './components/CoverShowcase';
 import Dashboard, { type WorkbenchMemory } from './components/Dashboard';
 import { withProjectPreviews } from './components/projectTree';
+import { anchorNodeIdOf, type EditorSnapshot } from './components/placeFlow';
 import { useUiTheme } from './theme';
 import './workspace.css';
 import FootprintsView from './components/FootprintsView';
@@ -13,7 +14,7 @@ function problem(error: unknown) {
   return error instanceof Error ? error.message : '请求失败，请重试';
 }
 
-type HistoryEntry = { id: string; title: string };
+type HistoryEntry = { id: string; title: string; snapshot?: EditorSnapshot };
 const dirtyNotice = '存在未保存的本地修改，已留在当前页面；可在文件菜单「导出 JSON」备份。';
 function confirmDiscard(action = '离开') {
   return window.confirm(`当前有未保存的本地修改，可在文件菜单「导出 JSON」备份。确定放弃这些修改并${action}吗？`);
@@ -30,6 +31,9 @@ export type WorkspaceProps = {
   toolRequest?: WorkspaceToolRequest;
   liveTick?: number;
   ensureSaved?: (expectedProjectId: string) => Promise<boolean>;
+  restore?: EditorSnapshot;
+  registerSnapshot?: (capture: (() => EditorSnapshot) | null) => void;
+  quietEnter?: boolean;
 };
 
 export type WorkspaceTool = 'route' | 'style' | 'hud' | 'export';
@@ -52,9 +56,16 @@ export default function Workspace() {
   const [, redraw] = useState(0);
   const listVersion = useRef(0);
   const [backTitle, setBackTitle] = useState<string>();
+  const [restore, setRestore] = useState<EditorSnapshot>();
+  const [quietEnter, setQuietEnter] = useState(false);
+  const snapshotRef = useRef<(() => EditorSnapshot) | null>(null);
   const historyRef = useRef<HistoryEntry[]>([]);
   const openRef = useRef<(id?: string, fromBack?: boolean, tool?: WorkspaceTool) => Promise<void>>();
   const workbenchMemory = useRef<WorkbenchMemory | null>(null);
+
+  const registerSnapshot = useCallback((capture: (() => EditorSnapshot) | null) => {
+    snapshotRef.current = capture;
+  }, []);
 
   const refreshList = useCallback(async () => {
     const version = ++listVersion.current;
@@ -71,8 +82,11 @@ export default function Workspace() {
   const closeEditor = useCallback(() => {
     active.current?.dispose();
     active.current = undefined;
+    snapshotRef.current = null;
     setSession(undefined);
     setToolRequest(undefined);
+    setRestore(undefined);
+    setQuietEnter(false);
     historyRef.current = [];
     setBackTitle(undefined);
   }, []);
@@ -176,18 +190,46 @@ export default function Workspace() {
           setError('访问权限已变更，请重新打开路线');
           void refreshList();
         };
+        // Capture the parent editor's transient UI state right before leaving it.
+        const fromSnapshot = current ? snapshotRef.current?.() : undefined;
+        let restoredSnapshot: EditorSnapshot | undefined;
+        let nextQuietEnter = false;
+        if (fromBack) {
+          const top = historyRef.current.at(-1);
+          if (top?.id === id) {
+            historyRef.current.pop();
+            restoredSnapshot = top.snapshot;
+          } else {
+            const backIndex = historyRef.current.findIndex(entry => entry.id === id);
+            if (backIndex >= 0) {
+              restoredSnapshot = historyRef.current[backIndex].snapshot;
+              historyRef.current = historyRef.current.slice(0, backIndex);
+            }
+          }
+        } else if (fromId && fromId !== id) {
+          const backIndex = historyRef.current.findIndex(entry => entry.id === id);
+          if (backIndex >= 0) {
+            restoredSnapshot = historyRef.current[backIndex].snapshot;
+            historyRef.current = historyRef.current.slice(0, backIndex);
+          } else {
+            const title = current?.doc.data.title ||
+              library.projects.find(project => project.id === fromId)?.title || '来源项目';
+            historyRef.current.push({ id: fromId, title, snapshot: fromSnapshot });
+            if (historyRef.current.length > 50) historyRef.current.shift();
+            const reducedMotion = typeof window !== 'undefined' &&
+              typeof window.matchMedia === 'function' &&
+              window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (!reducedMotion && anchorNodeIdOf(doc) && doc.parentId === fromId) {
+              nextQuietEnter = true;
+            }
+          }
+        }
         active.current?.dispose();
         active.current = editor;
+        setRestore(restoredSnapshot);
+        setQuietEnter(nextQuietEnter);
         setSession(editor);
         if (tool) setToolRequest({ id, tool, nonce: ++toolNonce.current });
-        if (fromBack) {
-          if (historyRef.current.at(-1)?.id === id) historyRef.current.pop();
-        } else if (fromId && fromId !== id) {
-          const title = current?.doc.data.title ||
-            library.projects.find(project => project.id === fromId)?.title || '来源项目';
-          historyRef.current.push({ id: fromId, title });
-          if (historyRef.current.length > 50) historyRef.current.shift();
-        }
         setBackTitle(historyRef.current.at(-1)?.title);
         void editor.refresh();
       } else {
@@ -273,7 +315,10 @@ export default function Workspace() {
 
   if (!loggedIn) return <CoverShowcase onAuthenticated={() => setLoggedIn(true)} />;
   if (session) return <>
-    <App key={session.doc.id} workspace={{ session, library, online, open, refreshList, backTitle, goBack, toolRequest, liveTick, ensureSaved }} />
+    <App key={session.doc.id} workspace={{
+      session, library, online, open, refreshList, backTitle, goBack, toolRequest,
+      liveTick, ensureSaved, restore, registerSnapshot, quietEnter,
+    }} />
     {error && <button type="button" role="alert"
       className="fixed inset-x-[5%] bottom-[5%] z-[100] rounded-md border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 text-[var(--ui-danger)]"
       onClick={() => setError('')}>{error} ×</button>}

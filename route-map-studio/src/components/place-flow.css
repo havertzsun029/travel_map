@@ -1,0 +1,611 @@
+/* Place-child flow: compact neutral editor chrome using the existing --ui-* tokens. */
+
+.place-flow-enter {
+  animation: place-flow-enter 300ms ease-out both;
+}
+
+@keyframes place-flow-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.project-nav-popover.place-flow-nav {
+  width: min(380px, calc(100vw - 16px));
+  max-height: min(78vh, calc(100dvh - 60px));
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 20px;
+  box-shadow: var(--ui-shadow);
+}
+
+.place-flow-nav .project-nav-head {
+  gap: 8px;
+  padding: 12px 10px 10px 12px;
+}
+
+.place-flow-nav .project-nav-kicker {
+  gap: 6px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.place-flow-nav .project-nav-role {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.place-flow-nav .project-nav-crumbs {
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.place-flow-nav .project-nav-crumb {
+  gap: 2px;
+  color: var(--ui-text-muted);
+}
+
+.place-flow-nav .project-nav-crumbs button {
+  max-width: 144px;
+  padding: 3px 5px;
+  border-radius: 6px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.place-flow-nav .project-nav-crumbs button:hover:not(:disabled) {
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+}
+
+.place-flow-nav .project-nav-current {
+  max-width: 230px;
+  padding: 3px 5px;
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.place-flow-nav .project-nav-actions {
+  gap: 6px;
+  padding: 8px;
+}
+
+.place-flow-nav .project-nav-action {
+  min-height: 32px;
+  padding: 0 10px;
+  gap: 6px;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 6px;
+  background: var(--ui-surface-2) !important;
+  color: var(--ui-text) !important;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.place-flow-nav .project-nav-action:hover:not(:disabled) {
+  border-color: var(--ui-border-strong) !important;
+  background: var(--ui-surface-3) !important;
+}
+
+.place-flow-nav .project-nav-message {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ui-border);
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.place-flow-nav .project-nav-message.is-error {
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+}
+
+.place-flow-nav .project-nav-scroll {
+  padding: 8px;
+}
+
+.place-flow-nav .project-nav-section {
+  margin: 4px 6px 6px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.place-flow-nav .cloud-empty {
+  padding: 8px 6px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.place-flow-nav .project-tree-children {
+  margin-left: 12px;
+  padding-left: 5px;
+  border-left: 1px solid var(--ui-border);
+}
+
+.place-flow-nav .project-tree-row {
+  min-height: 36px;
+  gap: 2px;
+  padding-right: 4px;
+  border-radius: 6px;
+}
+
+.place-flow-nav .project-tree-row.is-current {
+  background: var(--ui-accent-soft);
+  box-shadow: inset 2px 0 0 var(--ui-primary);
+}
+
+.place-flow-nav .project-tree-toggle {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--ui-text-muted);
+}
+
+.place-flow-nav .project-tree-main {
+  gap: 6px;
+  padding: 5px 6px 5px 2px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.place-flow-nav .project-tree-meta {
+  margin-left: auto;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.place-flow-nav .project-tree-lock {
+  color: var(--ui-text-muted);
+}
+
+.place-flow-nav .project-layer-preview {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+.place-flow-nav .project-tree-unlink {
+  min-height: 30px;
+  padding: 3px 6px;
+  gap: 4px;
+  border-radius: 6px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.place-flow-nav :is(button, select, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 1px;
+}
+
+.place-child-links {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.place-child-links + .project-nav-group {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.place-child-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.place-child-row {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-surface-2);
+}
+
+.place-child-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.place-child-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.place-child-title:hover:not(:disabled) {
+  color: var(--ui-primary);
+}
+
+.place-child-title:disabled { opacity: 0.55; cursor: default; }
+
+.place-child-title .project-tree-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.place-child-anchor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.place-child-anchor svg { flex: 0 0 auto; }
+
+.place-child-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-text);
+  font-weight: 500;
+}
+
+.place-child-status.is-detached { color: var(--ui-warning); }
+
+.place-child-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.place-child-select-label { flex: 1 1 160px; min-width: 0; }
+
+.place-child-select {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.place-child-select:hover:not(:disabled) { border-color: var(--ui-primary); }
+.place-child-select:disabled { opacity: 0.5; cursor: default; }
+
+.place-child-clear {
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 6px;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: 6px;
+  background: var(--ui-surface) !important;
+  color: var(--ui-text-muted) !important;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.place-child-clear:hover:not(:disabled) {
+  border-color: var(--ui-border-strong) !important;
+  background: var(--ui-surface-3) !important;
+  color: var(--ui-text) !important;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog {
+  width: min(calc(100% - 2rem), 480px);
+  max-height: min(86dvh, 720px);
+  padding: 16px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog.is-wide {
+  width: min(680px, calc(100% - 2rem));
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .panel {
+  gap: 12px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog h2 {
+  padding-right: 34px;
+  color: var(--ui-text);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog p {
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-hint,
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-empty {
+  margin: 0;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-facts {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-surface-2);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-facts p {
+  gap: 10px;
+  color: var(--ui-text-muted);
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-facts p > span:first-child {
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-facts strong {
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-facts .cloud-dialog-hint {
+  display: block;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog :is(input:not([type='checkbox']), select) {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog :is(input, select):focus {
+  border-color: var(--ui-primary);
+  outline: none;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog :is(input, select):focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 1px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog button {
+  min-height: 34px;
+  padding: 0 12px;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog button:not(.studio-button-primary) {
+  border-color: var(--ui-border);
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog button:not(.studio-button-primary):hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-3);
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog button.studio-button-primary {
+  border-color: var(--ui-primary);
+  background: var(--ui-primary);
+  color: var(--ui-primary-fg);
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog button.studio-button-primary:hover:not(:disabled) {
+  border-color: var(--ui-primary-hover);
+  background: var(--ui-primary-hover);
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .close {
+  top: 4px;
+  right: 4px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-size: 20px;
+  line-height: 20px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .close:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--ui-surface-3);
+  color: var(--ui-text);
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .row {
+  gap: 8px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .row > :first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-status {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-pick-row {
+  min-height: 38px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-pick-meta,
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-pick-action {
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-role {
+  border-radius: 6px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.studio-dialog.cloud-dialog.place-flow-dialog .cloud-dialog-section h3 {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.place-child-form {
+  display: grid;
+  gap: 12px;
+}
+
+.place-child-field {
+  display: grid;
+  gap: 6px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.place-child-input { width: 100%; }
+
+.place-child-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger) !important;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.place-child-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.place-flow-nav :is(button, select),
+.place-flow-dialog :is(button, input, select) {
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+@media (max-width: 480px) {
+  .studio-dialog.cloud-dialog.place-flow-dialog,
+  .studio-dialog.cloud-dialog.place-flow-dialog.is-wide {
+    width: calc(100vw - 1rem);
+    max-width: none;
+    padding: 12px;
+  }
+
+  .place-child-actions > button { flex: 1 1 auto; }
+  .place-child-select-label { flex-basis: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .place-flow-enter { animation: none !important; }
+
+  .place-flow-nav *,
+  .place-flow-dialog * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

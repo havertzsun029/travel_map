@@ -514,3 +514,247 @@ test('complete project save modes, clocks, style/viewport ownership and legacy c
   }, 409);
   await request(editor.token, segmentPath + '/rename', { title: 'nope' }, 403);
 });
+
+test('anchored child projects: direct-parent nodes, owner-only updates, dangling anchors and hidden parents', { timeout: 120000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'routemap-anchor-'));
+  const child = fork(new URL('./main.mjs', import.meta.url), [], {
+    env: {
+      ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, PORT: '0', OPENFREEMAP_ORIGIN: 'http://127.0.0.1:1',
+      ROUTEMAP_SKIP_COVER_WARM: '1',
+    },
+  });
+  const exit = once(child, 'exit');
+  t.after(async () => {
+    if (child.exitCode === null && !child.signalCode) child.kill('SIGTERM');
+    await exit;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const [port] = await Promise.race([
+    once(child, 'message'),
+    exit.then(() => { throw new Error('Server stopped before startup'); }),
+  ]);
+  assert.ok(port > 0);
+  const origin = 'http://127.0.0.1:' + port;
+
+  async function request(token, path, body, expected = 200, method = body === undefined ? 'GET' : 'POST') {
+    const response = await fetch(origin + '/api' + path, {
+      method,
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const result = await response.json();
+    const statuses = Array.isArray(expected) ? expected : [expected];
+    assert.ok(statuses.includes(response.status),
+      `${method} ${path} returned ${response.status}, expected ${statuses}: ${result.error ?? ''}`);
+    return result;
+  }
+  const register = async username => request('', '/register', { username, password: randomUUID() });
+  const alice = await register('anchor_alice');
+  const bob = await register('anchor_bob');
+  const carol = await register('anchor_carol');
+
+  // Old root/unanchored projects stay valid with null anchors.
+  const root = (await request(alice.token, '/projects', projectData('Anchor Root', 'p'))).id;
+  const oldChild = (await request(alice.token, '/projects', {
+    ...projectData('Old Child', 'o'), parentId: root,
+  })).id;
+  let rootDoc = await request(alice.token, `/projects/${root}`);
+  assert.equal(rootDoc.parentId, null);
+  assert.equal(rootDoc.anchorNodeId, null);
+  let oldChildDoc = await request(alice.token, `/projects/${oldChild}`);
+  assert.equal(oldChildDoc.parentId, root);
+  assert.equal(oldChildDoc.anchorNodeId, null);
+  let list = await request(alice.token, '/projects');
+  assert.equal(list.projects.find(item => item.id === root).anchorNodeId, null);
+  const oldSummary = list.projects.find(item => item.id === oldChild);
+  assert.equal(oldSummary.parentId, root);
+  assert.equal(oldSummary.anchorNodeId, null);
+
+  // Multiple children may anchor to the same place, and nested children anchor to their direct parent only.
+  const childA = (await request(alice.token, '/projects', {
+    ...projectData('Anchor Child A', 'a'), parentId: root, anchorNodeId: 'pa',
+  })).id;
+  const childB = (await request(alice.token, '/projects', {
+    ...projectData('Anchor Child B', 'b'), parentId: root, anchorNodeId: 'pa',
+  })).id;
+  const childC = (await request(alice.token, '/projects', {
+    ...projectData('Anchor Child C', 'c'), parentId: root, anchorNodeId: 'pb',
+  })).id;
+  const grand = (await request(alice.token, '/projects', {
+    ...projectData('Anchor Grand', 'g'), parentId: childA, anchorNodeId: 'aa',
+  })).id;
+  for (const [id, anchorNodeId] of [[childA, 'pa'], [childB, 'pa'], [childC, 'pb']]) {
+    const doc = await request(alice.token, `/projects/${id}`);
+    assert.equal(doc.parentId, root);
+    assert.equal(doc.anchorNodeId, anchorNodeId);
+  }
+  const grandDoc = await request(alice.token, `/projects/${grand}`);
+  assert.equal(grandDoc.parentId, childA);
+  assert.equal(grandDoc.anchorNodeId, 'aa');
+  list = await request(alice.token, '/projects');
+  assert.equal(list.projects.find(item => item.id === childA).anchorNodeId, 'pa');
+  assert.equal(list.projects.find(item => item.id === childB).anchorNodeId, 'pa');
+  assert.equal(list.projects.find(item => item.id === childC).anchorNodeId, 'pb');
+  assert.equal(list.projects.find(item => item.id === grand).anchorNodeId, 'aa');
+
+  // Anchors must name a current node of the direct parent, never another project's node or a link:* id.
+  await request(alice.token, '/projects', {
+    ...projectData('Bad Cross Root', 'x'), parentId: root, anchorNodeId: 'aa',
+  }, 400);
+  await request(alice.token, '/projects', {
+    ...projectData('Bad Cross Grand', 'y'), parentId: grand, anchorNodeId: 'pa',
+  }, 400);
+  await request(alice.token, '/projects', {
+    ...projectData('Bad Missing', 'z'), parentId: root, anchorNodeId: 'missing',
+  }, 400);
+  await request(alice.token, '/projects', {
+    ...projectData('Bad Root Anchor', 'q'), anchorNodeId: 'pa',
+  }, 400);
+  await request(alice.token, '/projects', {
+    ...projectData('Bad Link', 'k'), parentId: root, anchorNodeId: 'link:pa',
+  }, 400);
+  await request(alice.token, '/projects', {
+    ...projectData('Bad Empty', 'e'), parentId: root, anchorNodeId: '',
+  }, 400);
+  const linkRoot = (await request(alice.token, '/projects', {
+    ...projectData('Link Root', 'l'),
+    nodes: [point('link:l', 135), point('lb', 136)],
+    routes: [edge('lr', 'link:l', 'lb')],
+  })).id;
+  await request(alice.token, '/projects', {
+    ...projectData('Link Child', 'm'), parentId: linkRoot, anchorNodeId: 'link:l',
+  }, 400);
+
+  // Legacy shared segments never accept anchors as parent or child.
+  const segmentTrip = (await request(alice.token, '/projects', projectData('Segment Trip', 't'))).id;
+  const { id: segment } = await request(alice.token, `/projects/${segmentTrip}/share`, {
+    base: 1, ids: ['tr'], name: 'Legacy segment',
+  });
+  await request(alice.token, '/projects', {
+    ...projectData('Segment Child', 's'), parentId: segment, anchorNodeId: 'ta',
+  }, 400);
+  await request(alice.token, `/projects/${segment}/anchor`, { anchorNodeId: 'ta' }, 400);
+  await request(alice.token, `/projects/${segmentTrip}/anchor`, { anchorNodeId: 'ta' }, 400);
+  await request(alice.token, `/projects/${root}/anchor`, { anchorNodeId: 'pa' }, 400);
+
+  // An independently shared child hides the anchor whenever the direct parent is inaccessible.
+  await request(alice.token, `/projects/${grand}/members`, { username: carol.username, role: 'viewer' });
+  let carolGrand = await request(carol.token, `/projects/${grand}`);
+  assert.equal(carolGrand.role, 'viewer');
+  assert.equal(carolGrand.parentId, null);
+  assert.equal(carolGrand.anchorNodeId, null);
+  let carolList = await request(carol.token, '/projects');
+  let carolGrandSummary = carolList.projects.find(item => item.id === grand);
+  assert.ok(carolGrandSummary);
+  assert.equal(carolGrandSummary.parentId, null);
+  assert.equal(carolGrandSummary.anchorNodeId, null);
+  await request(carol.token, `/projects/${childA}`, undefined, 404);
+  await request(carol.token, `/projects/${root}`, undefined, 404);
+
+  await request(alice.token, `/projects/${grand}/members`, { username: carol.username, role: null });
+  await request(alice.token, `/projects/${childA}/members`, { username: carol.username, role: 'viewer' });
+  const carolChildA = await request(carol.token, `/projects/${childA}`);
+  assert.equal(carolChildA.role, 'viewer');
+  assert.equal(carolChildA.parentId, null);
+  assert.equal(carolChildA.anchorNodeId, null);
+  const carolGrandViaChild = await request(carol.token, `/projects/${grand}`);
+  assert.equal(carolGrandViaChild.parentId, childA);
+  assert.equal(carolGrandViaChild.anchorNodeId, 'aa');
+  carolList = await request(carol.token, '/projects');
+  assert.ok(!carolList.projects.some(item => item.id === root));
+  const carolChildSummary = carolList.projects.find(item => item.id === childA);
+  assert.equal(carolChildSummary.parentId, null);
+  assert.equal(carolChildSummary.anchorNodeId, null);
+  const carolGrandChildSummary = carolList.projects.find(item => item.id === grand);
+  assert.equal(carolGrandChildSummary.parentId, childA);
+  assert.equal(carolGrandChildSummary.anchorNodeId, 'aa');
+
+  // Denied roles cannot create, reassociate or unlink.
+  await request(carol.token, `/projects/${childA}/anchor`, { anchorNodeId: 'aa' }, 403);
+  await request(carol.token, `/projects/${childA}/anchor`, { anchorNodeId: null }, 403);
+  await request(alice.token, `/projects/${root}/members`, { username: bob.username, role: 'editor' });
+  await request(bob.token, '/projects', {
+    ...projectData('Bob Anchor Child', 'u'), parentId: root, anchorNodeId: 'pa',
+  }, 403);
+  await request(bob.token, `/projects/${childA}/anchor`, { anchorNodeId: 'pb' }, 403);
+  await request(bob.token, `/projects/${childA}/anchor`, { anchorNodeId: null }, 403);
+  assert.equal((await request(alice.token, `/projects/${childA}`)).anchorNodeId, 'pa');
+
+  // Owner reassociation, validation and unlink keep parentId intact without revising map data.
+  await request(alice.token, `/projects/${childA}/anchor`, { anchorNodeId: 'pb' });
+  let childADoc = await request(alice.token, `/projects/${childA}`);
+  assert.equal(childADoc.parentId, root);
+  assert.equal(childADoc.anchorNodeId, 'pb');
+  assert.equal(childADoc.revision, 1);
+  await request(alice.token, `/projects/${childA}/anchor`, { anchorNodeId: 'aa' }, 400);
+  await request(alice.token, `/projects/${childA}/anchor`, { anchorNodeId: 'missing' }, 400);
+  await request(alice.token, `/projects/${childA}/anchor`, { anchorNodeId: 'link:pa' }, 400);
+  await request(alice.token, `/projects/${childA}/anchor`, { anchorNodeId: '' }, 400);
+  await request(alice.token, `/projects/${childA}/anchor`, {}, 400);
+  assert.equal((await request(alice.token, `/projects/${childA}`)).anchorNodeId, 'pb');
+  await request(alice.token, `/projects/${childA}/anchor`, { anchorNodeId: null });
+  childADoc = await request(alice.token, `/projects/${childA}`);
+  assert.equal(childADoc.anchorNodeId, null);
+  assert.equal(childADoc.parentId, root);
+  await request(alice.token, `/projects/${childA}/anchor`, { anchorNodeId: 'pa' });
+  assert.equal((await request(alice.token, `/projects/${childA}`)).anchorNodeId, 'pa');
+  await request(alice.token, `/projects/${childB}/anchor`, { anchorNodeId: 'pb' });
+
+  // Deleting a parent place keeps the child, its parentId and a dangling anchor id (like visits).
+  rootDoc = await request(alice.token, `/projects/${root}`);
+  await request(alice.token, `/projects/${root}/save`, {
+    base: rootDoc.revision,
+    changes: [
+      { kind: 'routes', id: 'pr', value: null },
+      { kind: 'nodes', id: 'pb', value: null },
+    ],
+  });
+  rootDoc = await request(alice.token, `/projects/${root}`);
+  assert.ok(!rootDoc.data.nodes.some(node => node.id === 'pb'));
+  let childBDoc = await request(alice.token, `/projects/${childB}`);
+  assert.equal(childBDoc.parentId, root);
+  assert.equal(childBDoc.anchorNodeId, 'pb');
+  let childCDoc = await request(alice.token, `/projects/${childC}`);
+  assert.equal(childCDoc.parentId, root);
+  assert.equal(childCDoc.anchorNodeId, 'pb');
+  list = await request(alice.token, '/projects');
+  assert.equal(list.projects.find(item => item.id === childB).parentId, root);
+  assert.equal(list.projects.find(item => item.id === childB).anchorNodeId, 'pb');
+  await request(alice.token, '/projects', {
+    ...projectData('Deleted Place New', 'v'), parentId: root, anchorNodeId: 'pb',
+  }, 400);
+  await request(alice.token, `/projects/${childC}/anchor`, { anchorNodeId: 'pb' }, 400);
+
+  // A dangling child can be relinked to a current place or unlinked while keeping parentId.
+  await request(alice.token, `/projects/${childC}/anchor`, { anchorNodeId: 'pa' });
+  childCDoc = await request(alice.token, `/projects/${childC}`);
+  assert.equal(childCDoc.parentId, root);
+  assert.equal(childCDoc.anchorNodeId, 'pa');
+  await request(alice.token, `/projects/${childC}/anchor`, { anchorNodeId: null });
+  childCDoc = await request(alice.token, `/projects/${childC}`);
+  assert.equal(childCDoc.parentId, root);
+  assert.equal(childCDoc.anchorNodeId, null);
+  await request(alice.token, `/projects/${root}`, undefined, 409, 'DELETE');
+
+  // Restoring the deleted place validates the retained dangling id again.
+  rootDoc = await request(alice.token, `/projects/${root}`);
+  await request(alice.token, `/projects/${root}/save`, {
+    base: rootDoc.revision,
+    changes: [
+      { kind: 'nodes', id: 'pb', value: point('pb', 136) },
+      { kind: 'routes', id: 'pr', value: edge('pr', 'pa', 'pb') },
+    ],
+  });
+  rootDoc = await request(alice.token, `/projects/${root}`);
+  assert.ok(rootDoc.data.nodes.some(node => node.id === 'pb'));
+  childBDoc = await request(alice.token, `/projects/${childB}`);
+  assert.equal(childBDoc.parentId, root);
+  assert.equal(childBDoc.anchorNodeId, 'pb');
+  const restoredChild = (await request(alice.token, '/projects', {
+    ...projectData('Restored Place Child', 'w'), parentId: root, anchorNodeId: 'pb',
+  })).id;
+  assert.equal((await request(alice.token, `/projects/${restoredChild}`)).anchorNodeId, 'pb');
+  childCDoc = await request(alice.token, `/projects/${childC}`);
+  assert.equal(childCDoc.parentId, root);
+  assert.equal(childCDoc.anchorNodeId, null);
+});

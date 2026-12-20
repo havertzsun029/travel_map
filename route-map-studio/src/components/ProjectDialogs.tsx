@@ -6,6 +6,7 @@ import {
 import { DAY_OPTIONS } from '../presets/mapStyle';
 import { byRecent, projectTreeIds, titleOf } from './projectTree';
 import './project-ui.css';
+import './place-flow.css';
 
 const labels: Record<Role, string> = { owner: '所有者', editor: '可编辑', viewer: '只读' };
 
@@ -25,7 +26,7 @@ function CloudDialog({ title, children, onClose, busy, wide }: {
     return () => { if (dialog.open) dialog.close(); };
   }, []);
   return <dialog ref={ref} aria-labelledby={label}
-    className={`studio-dialog cloud-dialog${wide ? ' w-[min(680px,calc(100%-2rem))]' : ''}`}
+    className={`studio-dialog cloud-dialog place-flow-dialog${wide ? ' is-wide' : ''}`}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <div className="panel">
       <button type="button" disabled={busy} aria-label="关闭" className="close" onClick={onClose}>×</button>
@@ -36,16 +37,20 @@ function CloudDialog({ title, children, onClose, busy, wide }: {
 }
 
 export function NewChildDialog({
-  parentTitle, collaborative, busy, error, onClose, onCreate,
+  parentTitle, collaborative, busy, error, initialName, anchorTitle, anchorMissing, onClose, onCreate,
 }: {
   parentTitle: string;
   collaborative: boolean;
   busy: boolean;
   error: string;
+  initialName?: string;
+  anchorTitle?: string;
+  anchorMissing?: boolean;
   onClose: () => void;
   onCreate: (name: string) => Promise<boolean>;
 }) {
-  const [name, setName] = useState('未命名子项目');
+  const prefill = initialName?.trim();
+  const [name, setName] = useState(() => prefill || '未命名子项目');
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const input = inputRef.current;
@@ -53,25 +58,38 @@ export function NewChildDialog({
     input.focus();
     input.select();
   }, []);
+  useEffect(() => {
+    if (prefill) setName(prefill);
+  }, [prefill]);
+  const association = anchorTitle || (anchorMissing ? '关联地点已不存在' : '不关联地点');
+  const scope = collaborative ? '与上级项目相同' : '目前仅自己可见';
+  const hint = anchorTitle
+    ? `沿用当前样式，在新项目中聚焦「${anchorTitle}」。`
+    : '沿用当前地图范围和样式。';
   return <CloudDialog title="新建子项目" onClose={onClose} busy={busy}>
-    <form className="grid gap-3" onSubmit={event => {
+    <form className="place-child-form" onSubmit={event => {
       event.preventDefault();
       const title = name.trim();
-      if (title && !busy) void onCreate(title);
+      if (title && !busy && !anchorMissing) void onCreate(title);
     }}>
-      <label className="grid gap-1.5">子项目名称
-        <input ref={inputRef} autoFocus className="w-full" aria-label="子项目名称" value={name}
+      <label className="place-child-field">子项目名称
+        <input ref={inputRef} autoFocus className="place-child-input" aria-label="子项目名称" value={name}
           maxLength={120} required disabled={busy} onFocus={event => event.currentTarget.select()}
           onChange={event => setName(event.target.value)} />
       </label>
-      <div className="cloud-dialog-facts">
+      <div className="cloud-dialog-facts place-child-facts">
         <p><span>所属上级</span><strong title={parentTitle}>{parentTitle}</strong></p>
-        <p><span>共享范围</span><strong>{collaborative ? '与上级项目相同' : '目前仅自己可见'}</strong></p>
-        <p className="cloud-dialog-hint">沿用当前地图范围和样式。上级项目的成员也能访问这里。</p>
+        <p><span>关联地点</span><strong title={association}>{association}</strong></p>
+        <p><span>共享范围</span><strong title={scope}>{scope}</strong></p>
       </div>
-      <div className="flex justify-end gap-2">
+      {anchorMissing && <p role="alert" className="place-child-warning">
+        关联地点已不存在，无法创建关联子项目；请关闭后重新选择地点。
+      </p>}
+      <p className="cloud-dialog-hint">{hint}</p>
+      <div className="place-child-actions">
         <button type="button" disabled={busy} onClick={onClose}>取消</button>
-        <button type="submit" className="studio-button-primary" disabled={busy || !name.trim()}>创建并打开</button>
+        <button type="submit" className="studio-button-primary"
+          disabled={busy || !name.trim() || Boolean(anchorMissing)}>创建并打开</button>
       </div>
     </form>
     {error && <p role="alert">{error}</p>}
@@ -306,7 +324,7 @@ export function AddReferenceDialog({
           title={`添加 ${titleOf(project)}`} onClick={() => void add(project)}>
           <span className="cloud-pick-title">{titleOf(project)}</span>
           <span className="cloud-pick-meta">{meta}</span>
-          {project.role === 'viewer' && <Lock size={11} className="project-tree-lock" aria-label="只读" />}
+          {project.role === 'viewer' && <Lock size={16} className="project-tree-lock" aria-label="只读" />}
           <span className="cloud-pick-action">添加</span>
         </button>;
       })}

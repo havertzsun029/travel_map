@@ -62,6 +62,13 @@ import type { WorkspaceProps, WorkspaceTool } from './Workspace';
 import { CloudBar } from './CloudBar';
 import { useUiTheme } from './theme';
 import { getAuthToken, initialProject, linkSourceId, withLinks, undoGraph } from './cloud';
+import type { PlaceChildren } from './components/placeChildren';
+import {
+  buildPlaceChildrenByNode,
+  normalizeRestoredViewport,
+  type EditorSnapshot,
+  type PlaceChildRequest,
+} from './components/placeFlow';
 
 import { ImportModal } from './components/ImportModal';
 const LEFT_DRAWER_KEY = 'routemap.ed-left-open';
@@ -95,6 +102,15 @@ function isCompactViewport() {
   return window.matchMedia('(max-width: 767px)').matches;
 }
 
+function restoredInspectorGroup(value: string | null | undefined): InspectorGroup | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (value === 'hud' || value === 'style' || value === 'typography' || value === 'export') {
+    return value;
+  }
+  return undefined;
+}
+
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -119,6 +135,8 @@ interface HistorySnapshot {
 
 export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const session = workspace?.session;
+  const restore = workspace?.restore;
+  const registerSnapshot = workspace?.registerSnapshot;
   const shared = session?.doc.shared ?? false;
   const collaborative = session?.collaborative ?? false;
   const viewer = session?.readOnly ?? false;
@@ -152,22 +170,41 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       },
     };
   });
+  const restoredCamera = useMemo(
+    () => normalizeRestoredViewport(restore?.viewport),
+    [restore],
+  );
 
-  const [leftOpen, setLeftOpen] = useState(() =>
-    requestedTool === 'route' ? true : readEditorPreference(LEFT_DRAWER_KEY) !== 'false');
+  const [leftOpen, setLeftOpen] = useState(() => {
+    if (restore?.leftOpen !== undefined) return restore.leftOpen;
+    return requestedTool === 'route' ? true : readEditorPreference(LEFT_DRAWER_KEY) !== 'false';
+  });
   const leftOpenRef = useRef(leftOpen);
   leftOpenRef.current = leftOpen;
   const [activeGroup, setActiveGroup] = useState<InspectorGroup | null>(() => {
+    const restoredGroup = restoredInspectorGroup(restore?.activeGroup);
+    if (restoredGroup !== undefined) return restoredGroup;
     if (!viewer && (requestedTool === 'style' || requestedTool === 'hud' || requestedTool === 'export')) {
       return requestedTool;
     }
     return initialInspectorGroup();
   });
+  const activeGroupRef = useRef(activeGroup);
+  activeGroupRef.current = activeGroup;
   const [compact, setCompact] = useState(isCompactViewport);
   const rightToolDirect = !viewer &&
     (requestedTool === 'style' || requestedTool === 'hud' || requestedTool === 'export');
   const [compactPanel, setCompactPanel] = useState<'left' | 'right' | null>(() => {
-    if (!session || !compact) return null;
+    if (!compact) return null;
+    if (restore) {
+      if (restore.compactPanel === 'left' || restore.compactPanel === 'right') {
+        return restore.compactPanel;
+      }
+      const rightOpen = !viewer && activeGroup !== null;
+      if (leftOpen && rightOpen) return 'left';
+      return leftOpen ? 'left' : rightOpen ? 'right' : null;
+    }
+    if (!session) return null;
     const rightOpen = !viewer && activeGroup !== null;
     if (leftOpen && rightOpen) return rightToolDirect ? 'right' : 'left';
     if (leftOpen) return 'left';
@@ -175,7 +212,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     return null;
   });
   const lastSideRef = useRef<'left' | 'right' | null>(
-    rightToolDirect ? 'right' : requestedTool === 'route' ? 'left' : null
+    restore
+      ? (restore.activeGroup ? 'right' : restore.leftOpen ? 'left' : null)
+      : rightToolDirect ? 'right' : requestedTool === 'route' ? 'left' : null
   );
   const compactRef = useRef(compact);
   compactRef.current = compact;
@@ -190,7 +229,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const leftVisibleRef = useRef(leftVisible);
   leftVisibleRef.current = leftVisible;
   const prevCompactRef = useRef(compact);
-  const [zenMode, setZenMode] = useState(false);
+  const [zenMode, setZenMode] = useState(() => restore?.zenMode ?? false);
+  const zenModeRef = useRef(zenMode);
+  zenModeRef.current = zenMode;
   const [theme, , toggleTheme] = useUiTheme();
   const toggleLeft = useCallback(() => {
     if (Boolean(session) && compactRef.current) {
@@ -291,7 +332,19 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     [nodes]
   );
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(initial.style);
-  const [viewport, setViewport] = useState(initial.viewport);
+  const [initialMapViewport] = useState(() => restoredCamera
+    ? {
+        center: [restoredCamera.center[0], restoredCamera.center[1]] as LngLat,
+        zoom: restoredCamera.zoom,
+      }
+    : initial.viewport);
+  const [viewport, setViewport] = useState(initialMapViewport);
+  const persistedViewportRef = useRef(initial.viewport);
+  const viewportTouchedRef = useRef(false);
+  const restoredCameraRef = useRef(restoredCamera);
+  const skipInitialChangeRef = useRef(Boolean(restore));
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
 
   const links = session?.doc.links;
   const linkLabels = useMemo(() => new Map(
@@ -306,8 +359,20 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [defaultRouteMode, setDefaultRouteMode] = useState<RouteMode>('transit');
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(() => {
+    const id = restore?.selectedNodeId;
+    if (!id || id.startsWith('link:')) return null;
+    return initial.nodes.some(node => node.id === id && !node.id.startsWith('link:')) ? id : null;
+  });
+  const selectedNodeIdRef = useRef(selectedNodeId);
+  selectedNodeIdRef.current = selectedNodeId;
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(() => {
+    const id = restore?.selectedRouteId;
+    if (!id || id.startsWith('link:')) return null;
+    return initial.routes.some(route => route.id === id && !route.id.startsWith('link:')) ? id : null;
+  });
+  const selectedRouteIdRef = useRef(selectedRouteId);
+  selectedRouteIdRef.current = selectedRouteId;
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
   const [focusedDay, setFocusedDay] = useState<number | null>(null);
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
@@ -321,6 +386,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const [isDirty, setIsDirty] = useState(false);
   const [cropRect, setCropRect] = useState<CropRect>({ x: 0, y: 0, width: 800, height: 800 });
   const [toast, setToast] = useState<string | null>(null);
+  const [childRequest, setChildRequest] = useState<PlaceChildRequest>();
+  const childRequestNonce = useRef(0);
 
   const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
@@ -350,6 +417,53 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setToast((curr) => (curr === msg ? null : curr));
     }, 3000);
   }, []);
+
+  const canCreatePlaceChild = Boolean(
+    session && workspace && !viewer && !session.doc.shared &&
+    session.doc.role === 'owner' && !session.revoked,
+  );
+
+  const createPlaceChild = useCallback((nodeId: string) => {
+    if (!session || !workspace || !canCreatePlaceChild) return;
+    const node = nodesRef.current.find(item =>
+      item.id === nodeId && !item.id.startsWith('link:'));
+    if (!node) {
+      showToast('该地点已不存在，无法创建关联子项目');
+      return;
+    }
+    childRequestNonce.current += 1;
+    setChildRequest({
+      projectId: session.doc.id,
+      nodeId: node.id,
+      nonce: childRequestNonce.current,
+    });
+  }, [session, workspace, canCreatePlaceChild, showToast]);
+
+  const openPlaceChild = useCallback((childId: string) => {
+    if (!workspace || !session) return;
+    const child = workspace.library.projects.find(project =>
+      project.id === childId && !project.shared && project.parentId === session.doc.id);
+    if (!child) {
+      showToast('子项目不可用或已移除');
+      return;
+    }
+    void workspace.open(childId);
+  }, [workspace, session, showToast]);
+
+  const placeChildren = useMemo<PlaceChildren | undefined>(() => {
+    if (!workspace || !session) return undefined;
+    const byNode = buildPlaceChildrenByNode(
+      workspace.library.projects,
+      session.doc.id,
+      nodes,
+    ) as PlaceChildren['byNode'];
+    return {
+      byNode,
+      canCreate: canCreatePlaceChild,
+      onCreate: createPlaceChild,
+      onOpen: openPlaceChild,
+    };
+  }, [workspace, session, nodes, canCreatePlaceChild, createPlaceChild, openPlaceChild]);
 
   // Load persisted custom fonts from IndexedDB on startup
   useEffect(() => {
@@ -392,7 +506,11 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         if (entry.undoStyle) {
           setStyleConfig((prev) => ({ ...next.style, mapboxToken: prev.mapboxToken }));
         }
-        if (entry.undoViewport) setViewport(next.viewport);
+        if (entry.undoViewport) {
+          viewportTouchedRef.current = true;
+          restoredCameraRef.current = null;
+          setViewport(next.viewport);
+        }
       }
       return;
     }
@@ -453,10 +571,16 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         setUndoStack([]);
         setRedoStack([]);
       }
+      persistedViewportRef.current = data.viewport;
       applyingReplacement.current = true;
       if (!doc.shared && doc.role === 'owner') {
         setStyleConfig((prev) => ({ ...data.style, mapboxToken: prev.mapboxToken }));
-        setViewport(data.viewport);
+        const keepRestoredCamera = Boolean(restoredCameraRef.current) && !viewportTouchedRef.current;
+        if (!keepRestoredCamera) {
+          restoredCameraRef.current = null;
+          viewportTouchedRef.current = false;
+          setViewport(data.viewport);
+        }
       }
       if (doc.role === 'viewer' || session.revoked) setToolMode('select');
     };
@@ -470,7 +594,12 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       applyingReplacement.current = false;
       return;
     }
-    session?.change({ version: 2, title, nodes, routes, viewport, style: styleConfig });
+    if (skipInitialChangeRef.current) {
+      skipInitialChangeRef.current = false;
+      return;
+    }
+    const syncedViewport = viewportTouchedRef.current ? viewport : persistedViewportRef.current;
+    session?.change({ version: 2, title, nodes, routes, viewport: syncedViewport, style: styleConfig });
   }, [session, title, nodes, routes, viewport, styleConfig]);
 
   const undoMode = session
@@ -514,8 +643,73 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   // Flush draft synchronously & warn before accidental refresh / close when dirty
   const titleRef = useRef(title);
   titleRef.current = title;
-  const viewportRef = useRef(viewport);
-  viewportRef.current = viewport;
+
+  useLayoutEffect(() => {
+    if (!registerSnapshot) return;
+    const capture = (): EditorSnapshot => {
+      let snapshotViewport: EditorSnapshot['viewport'] = {
+        center: [viewportRef.current.center[0], viewportRef.current.center[1]],
+        zoom: viewportRef.current.zoom,
+      };
+      const map = mapRef.current;
+      if (map) {
+        try {
+          const center = map.getCenter();
+          const zoom = map.getZoom();
+          if (Number.isFinite(center.lng) && Number.isFinite(center.lat) && Number.isFinite(zoom)) {
+            snapshotViewport = {
+              center: [center.lng, center.lat],
+              zoom,
+              bearing: typeof map.getBearing === 'function' ? map.getBearing() : undefined,
+              pitch: typeof map.getPitch === 'function' ? map.getPitch() : undefined,
+            };
+          }
+        } catch {
+          // Fall back to the last known editor viewport.
+        }
+      }
+      return {
+        viewport: snapshotViewport,
+        selectedNodeId: selectedNodeIdRef.current,
+        selectedRouteId: selectedRouteIdRef.current,
+        leftOpen: leftOpenRef.current,
+        activeGroup: activeGroupRef.current,
+        compactPanel: compactPanelRef.current,
+        zenMode: zenModeRef.current,
+      };
+    };
+    registerSnapshot(capture);
+    return () => registerSnapshot(null);
+  }, [registerSnapshot]);
+
+  const handleViewportChange = useCallback((center: LngLat, zoom: number) => {
+    const current = viewportRef.current;
+    if (
+      Math.abs(center[0] - current.center[0]) < 1e-5 &&
+      Math.abs(center[1] - current.center[1]) < 1e-5 &&
+      Math.abs(zoom - current.zoom) < 1e-4
+    ) return;
+    viewportTouchedRef.current = true;
+    restoredCameraRef.current = null;
+    setViewport({ center: [center[0], center[1]], zoom });
+  }, []);
+
+  const handleMapReady = useCallback((m: maplibregl.Map | null) => {
+    mapRef.current = m;
+    if (!m) return;
+    const camera = restoredCameraRef.current;
+    if (!camera || typeof m.jumpTo !== 'function') return;
+    try {
+      m.jumpTo({
+        center: [camera.center[0], camera.center[1]],
+        zoom: camera.zoom,
+        bearing: camera.bearing ?? 0,
+        pitch: camera.pitch ?? 0,
+      });
+    } catch {
+      // Best effort: keep the initial map view if the camera cannot be restored.
+    }
+  }, []);
 
   useEffect(() => {
     if (session) return;
@@ -1868,7 +2062,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const renderHeader = (status?: React.ReactNode, actions?: React.ReactNode) => zenMode ? (
     <button className="studio-button fixed right-3 top-3 z-40 rounded-md border border-[var(--ui-border-strong)] bg-[var(--ui-glass)] px-2 shadow-[var(--ui-shadow)] backdrop-blur-md"
       onClick={toggleZen}>
-      <Minimize2 size={14} /> 退出净空模式 (Tab)
+      <Minimize2 size={16} /> 退出净空模式 (Tab)
     </button>
   ) : (
       <TopBar
@@ -1903,9 +2097,10 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   );
 
   return (
-    <div className={`studio-editor h-screen w-screen flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] font-ui overflow-hidden ${viewer ? 'viewer' : ''}`}>
+    <div className={`studio-editor h-screen w-screen flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] font-ui overflow-hidden ${viewer ? 'viewer' : ''}${workspace?.quietEnter ? ' place-flow-enter' : ''}`}>
       {workspace ? (
         <CloudBar workspace={workspace} selected={selectedRouteId} viewport={viewport}
+          childRequest={childRequest}
           onFitProject={visible.nodes.length ? () => fitNodesInsideCrop(visible.nodes) : undefined}
           hasContent={nodes.length > 0 || routes.length > 0}>
           {renderHeader}
@@ -1922,6 +2117,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         <div className={leftVisible && !zenMode ? 'absolute inset-y-0 left-0 z-30 md:static md:shrink-0' : 'hidden'}>
           <LeftSidebar
             linkLabels={linkLabels}
+            placeChildren={placeChildren}
             viewer={viewer}
             nodes={visible.nodes}
             routes={visible.routes}
@@ -1980,7 +2176,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             nodes={visible.nodes}
             routes={visible.routes}
             styleConfig={styleConfig}
-            initialViewport={initial.viewport}
+            initialViewport={initialMapViewport}
+            placeChildren={placeChildren}
             currentCenter={viewport.center}
             currentZoom={viewport.zoom}
             toolMode={toolMode}
@@ -2011,10 +2208,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             onInsertViaPoint={handleInsertViaPoint}
             onMoveViaPoint={handleMoveViaPoint}
             onRemoveViaPoint={handleRemoveViaPoint}
-            onViewportChange={(center, zoom) => setViewport({ center, zoom })}
-            onMapReady={(m) => {
-              mapRef.current = m;
-            }}
+            onViewportChange={handleViewportChange}
+            onMapReady={handleMapReady}
             onCropRectChange={setCropRect}
             cloudTileBase={cloudTileBase}
             cloudToken={session ? (getAuthToken() ?? undefined) : undefined}
@@ -2028,7 +2223,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
               aria-label={`返回 · ${workspace.backTitle}`}
               onClick={() => { void workspace.goBack?.(); }}
             >
-              <ArrowLeft size={14} className="shrink-0" />
+              <ArrowLeft size={16} className="shrink-0" />
               <span className="min-w-0 truncate">返回 · {workspace.backTitle}</span>
             </button>
           )}

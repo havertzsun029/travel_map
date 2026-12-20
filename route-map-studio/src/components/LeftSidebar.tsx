@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Star,
   Circle,
@@ -29,6 +29,8 @@ import {
   Flag,
   Target,
   ArrowUpRight,
+  Layers,
+  Plus,
 } from 'lucide-react';
 import type {
   LabelDirection,
@@ -55,6 +57,8 @@ import {
   getEdgeDistanceKm,
 } from '../engine/distance';
 import VisitPlanner from './VisitPlanner';
+import { PlacePicker } from './PlaceChildrenPopover';
+import type { PlaceChildren } from './placeChildren';
 
 interface LeftSidebarProps {
   viewer: boolean;
@@ -67,6 +71,7 @@ interface LeftSidebarProps {
   daysOverride?: number;
   colorByDay: boolean;
   linkLabels?: ReadonlyMap<string, string>;
+  placeChildren?: PlaceChildren;
   onSelectNode: (id: string | null) => void;
   onSelectRoute: (id: string | null) => void;
   onHoverDay: (day: number | null) => void;
@@ -223,6 +228,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   daysOverride,
   colorByDay,
   linkLabels,
+  placeChildren,
   onSelectNode,
   onSelectRoute,
   onHoverDay,
@@ -247,11 +253,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [activeTab, setActiveTab] = useState<'nodes' | 'routes' | 'visits'>('routes');
   const [dragRouteIdx, setDragRouteIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+  const [placePickerNodeId, setPlacePickerNodeId] = useState<string | null>(null);
+  const placeTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const scheduleActive = Boolean(schedule) && activeTab === 'visits';
 
   useEffect(() => {
     if (!schedule && activeTab === 'visits') setActiveTab('routes');
   }, [schedule, activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'nodes') setPlacePickerNodeId(null);
+  }, [activeTab]);
+
+  useEffect(() => {
+    setPlacePickerNodeId(null);
+  }, [selectedNodeId, selectedRouteId]);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const selectedNode = !viewer && selectedNodeId && !selectedNodeId.startsWith('link:') ? nodeMap.get(selectedNodeId) ?? null : null;
@@ -287,6 +303,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
   const selectedTransitPref: TransitPreference = selectedRoute?.transitPreference ?? 'all';
   const isArcMode = selectedRoute?.mode === 'free-curve' || selectedRoute?.mode === 'flight';
+
+  useEffect(() => {
+    if (!placePickerNodeId) return;
+    const node = nodeMap.get(placePickerNodeId);
+    const nodeChildren =
+      node && !node.id.startsWith('link:') ? placeChildren?.byNode.get(node.id) : undefined;
+    if (!node || !nodeChildren || nodeChildren.length < 2) {
+      setPlacePickerNodeId(null);
+    }
+  }, [placePickerNodeId, nodeMap, placeChildren]);
+
+  const closePlacePicker = (returnFocusId?: string | null) => {
+    setPlacePickerNodeId(null);
+    if (returnFocusId) placeTriggerRefs.current[returnFocusId]?.focus();
+  };
 
   return (
     <aside id="studio-itinerary" data-visit-schedule={scheduleActive ? 'true' : undefined} className="rms-leftbar">
@@ -909,69 +940,197 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 {visibleNodes.map((node) => {
                   const selected = node.id === selectedNodeId;
                   const icon = node.icon ?? 'dot';
+                  const isLinkNode = node.id.startsWith('link:');
+                  const nodeChildren = !isLinkNode ? placeChildren?.byNode.get(node.id) ?? [] : [];
+                  const childCount = nodeChildren.length;
+                  const canCreateChild =
+                    !viewer && Boolean(placeChildren?.canCreate) && !isLinkNode;
+                  const singleChild = childCount === 1 ? nodeChildren[0] : null;
+                  const placeMenuId = `rms-place-menu-${node.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+                  const placePickerOpen =
+                    placePickerNodeId === node.id && childCount > 1;
                   return (
-                    <div
-                      key={node.id}
-                      onClick={() => {
-                        onSelectNode(node.id);
-                        onSelectRoute(null);
-                      }}
-                      onDoubleClick={() => onFlyToNode(node)}
-                      className={`rms-list-row group${selected ? ' is-selected' : ''}`}
-                    >
-                      <div className="rms-row-main">
-                        {icon === 'dot' ? (
+                    <React.Fragment key={node.id}>
+                      <div
+                        onClick={() => {
+                          setPlacePickerNodeId(null);
+                          onSelectNode(node.id);
+                          onSelectRoute(null);
+                        }}
+                        onDoubleClick={() => onFlyToNode(node)}
+                        className={`rms-list-row group${selected ? ' is-selected' : ''}`}
+                      >
+                        <div className="rms-row-main">
+                          {icon === 'dot' ? (
+                            <span
+                              className={`shrink-0 rounded-full bg-[var(--ui-primary)] ${
+                                node.tier === 'major' ? 'h-2.5 w-2.5' : 'h-1.5 w-1.5'
+                              }`}
+                            />
+                          ) : (
+                            <span className="shrink-0 text-[var(--ui-text-muted)]">
+                              <NodeKindIcon icon={icon} className="h-4 w-4" />
+                            </span>
+                          )}
                           <span
-                            className={`shrink-0 rounded-full bg-[var(--ui-primary)] ${
-                              node.tier === 'major' ? 'h-2.5 w-2.5' : 'h-1.5 w-1.5'
-                            }`}
-                          />
-                        ) : (
-                          <span className="shrink-0 text-[var(--ui-text-muted)]">
-                            <NodeKindIcon icon={icon} className="h-4 w-4" />
+                            className={`rms-row-title${node.tier === 'major' ? ' is-major' : ''}${node.hideLabel ? ' is-hidden-label' : ''}`}
+                          >
+                            {node.name}
                           </span>
-                        )}
-                        <span
-                          className={`rms-row-title${node.tier === 'major' ? ' is-major' : ''}${node.hideLabel ? ' is-hidden-label' : ''}`}
-                        >
-                          {node.name}
-                        </span>
-                        {node.day && (
-                          <span className="rms-tag shrink-0">D{node.day}</span>
-                        )}
-                      </div>
+                          {childCount > 0 && (
+                            <span
+                              className="rms-place-child-cue"
+                              role="img"
+                              aria-label={`已关联 ${childCount} 个子项目`}
+                              title={nodeChildren
+                                .map((child) => child.title || '未命名行程')
+                                .join('\n')}
+                            >
+                              <Layers size={16} aria-hidden="true" />
+                              {childCount > 1 && (
+                                <span className="rms-place-child-count" aria-hidden="true">
+                                  {childCount}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          {node.day && (
+                            <span className="rms-tag shrink-0">D{node.day}</span>
+                          )}
+                        </div>
 
-                      <div className="rms-row-tools">
-                        {node.id.startsWith('link:') ? (
-                          <LinkReferenceBadge linkId={node.id} linkLabels={linkLabels} />
-                        ) : !viewer && <>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onUpdateNode(
-                              node.id,
-                              { tier: node.tier === 'major' ? 'minor' : 'major' },
-                              true
-                            );
-                          }}
-                          aria-pressed={node.tier === 'major'}
-                          className={`rms-row-action${node.tier === 'major' ? ' is-major' : ''}`}
+                        <div
+                          className="rms-row-tools"
+                          onDoubleClick={(e) => e.stopPropagation()}
                         >
-                          {node.tier === 'major' ? '主要' : '次要'}
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteNode(node.id);
-                          }}
-                          className="rms-icon-btn is-danger rms-hover-actions"
-                          title="删除此目的地"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                        </>}
+                          {isLinkNode ? (
+                            <LinkReferenceBadge linkId={node.id} linkLabels={linkLabels} />
+                          ) : (
+                            <>
+                              {placeChildren && (childCount > 0 || canCreateChild) && (
+                                <>
+                                  {childCount === 0 && canCreateChild && (
+                                    <button
+                                      type="button"
+                                      className="rms-place-row-btn"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        placeChildren.onCreate(node.id);
+                                      }}
+                                      aria-label={`为「${node.name}」新建子项目`}
+                                      title="新建子项目"
+                                    >
+                                      <Plus size={16} aria-hidden="true" />
+                                    </button>
+                                  )}
+                                  {singleChild && (
+                                    <button
+                                      type="button"
+                                      className="rms-place-row-btn is-enter"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        placeChildren.onOpen(singleChild.id);
+                                      }}
+                                      aria-label={`进入子项目：${singleChild.title || '未命名行程'}`}
+                                      title={`进入子项目：${singleChild.title || '未命名行程'}`}
+                                    >
+                                      <ArrowUpRight size={16} aria-hidden="true" />
+                                    </button>
+                                  )}
+                                  {singleChild && canCreateChild && (
+                                    <button
+                                      type="button"
+                                      className="rms-place-row-btn"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        placeChildren.onCreate(node.id);
+                                      }}
+                                      aria-label={`为「${node.name}」新建子项目`}
+                                      title="新建子项目"
+                                    >
+                                      <Plus size={16} aria-hidden="true" />
+                                    </button>
+                                  )}
+                                  {childCount > 1 && (
+                                    <button
+                                      ref={(element) => {
+                                        placeTriggerRefs.current[node.id] = element;
+                                      }}
+                                      type="button"
+                                      className="rms-place-row-btn"
+                                      aria-haspopup="menu"
+                                      aria-expanded={placePickerOpen}
+                                      aria-controls={placePickerOpen ? placeMenuId : undefined}
+                                      aria-label={`查看「${node.name}」的 ${childCount} 个子项目`}
+                                      title={`子项目 (${childCount})`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPlacePickerNodeId(placePickerOpen ? null : node.id);
+                                      }}
+                                    >
+                                      <Layers size={16} aria-hidden="true" />
+                                      <span className="rms-place-trigger-count" aria-hidden="true">
+                                        {childCount}
+                                      </span>
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                              {!viewer && (
+                                <>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onUpdateNode(
+                                        node.id,
+                                        { tier: node.tier === 'major' ? 'minor' : 'major' },
+                                        true
+                                      );
+                                    }}
+                                    aria-pressed={node.tier === 'major'}
+                                    className={`rms-row-action${node.tier === 'major' ? ' is-major' : ''}`}
+                                  >
+                                    {node.tier === 'major' ? '主要' : '次要'}
+                                  </button>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onDeleteNode(node.id);
+                                    }}
+                                    className="rms-icon-btn is-danger rms-hover-actions"
+                                    title="删除此目的地"
+                                  >
+                                    <Trash2 size={16} />
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                      {placePickerOpen && placeChildren && (
+                        <div
+                          className="rms-place-inline-menu"
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
+                          <PlacePicker
+                            id={placeMenuId}
+                            items={nodeChildren}
+                            canCreate={canCreateChild}
+                            onOpen={(childId) => {
+                              closePlacePicker();
+                              placeChildren.onOpen(childId);
+                            }}
+                            onCreate={() => {
+                              closePlacePicker();
+                              placeChildren.onCreate(node.id);
+                            }}
+                            onClose={() => closePlacePicker(node.id)}
+                          />
+                        </div>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </div>

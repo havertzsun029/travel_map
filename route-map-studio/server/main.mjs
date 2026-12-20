@@ -621,7 +621,7 @@ async function accessInfo(tx, doc, account) {
   return { ancestors, byDoc, role, directRole, inheritedRole };
 }
 async function load(tx, id, account, lock = false) {
-  const doc = await one(tx, `SELECT d.id,d.owner,d.shared,d.parent_id,d.data,d.clocks,d.revision,d.updated_at,
+  const doc = await one(tx, `SELECT d.id,d.owner,d.shared,d.parent_id,d.anchor_node_id,d.data,d.clocks,d.revision,d.updated_at,
     d.phase,d.start_date::text AS start_date,d.end_date::text AS end_date,
     ${dataBytes} AS data_bytes FROM documents d
     WHERE d.id=$1${lock ? ' FOR UPDATE' : ''}`, [z.uuid().parse(id)]);
@@ -734,12 +734,12 @@ const visibleCte = `WITH RECURSIVE member_docs AS (
 // and collaborative flags are derived in memory from the visible parent chain.
 async function loadVisible(tx, account, { full = false } = {}) {
   const columns = full
-    ? `d.id,d.owner,d.shared,d.parent_id,d.data,d.revision,d.updated_at,
+    ? `d.id,d.owner,d.shared,d.parent_id,d.anchor_node_id,d.data,d.revision,d.updated_at,
       d.phase,d.start_date::text AS start_date,d.end_date::text AS end_date,
       d.data->>'title' AS title, ${dataBytes} + ${projectVisitBytes} AS data_bytes,
       jsonb_array_length(d.data->'routes') AS count,a.username AS creator,
       m.role AS direct_role,(mf.id IS NOT NULL) AS has_members_self`
-    : `d.id,d.owner,d.shared,d.parent_id,
+    : `d.id,d.owner,d.shared,d.parent_id,d.anchor_node_id,
       m.role AS direct_role,(mf.id IS NOT NULL) AS has_members_self`;
   const { rows } = await tx.query(`${visibleCte}, member_flags AS (
       SELECT doc AS id FROM members GROUP BY doc
@@ -777,6 +777,7 @@ async function loadVisible(tx, account, { full = false } = {}) {
     const value = {
       role, directRole, inheritedRole, collaborative, hasMembersChain,
       parentId: parent ? row.parent_id : null,
+      anchorNodeId: parent ? (row.anchor_node_id ?? null) : null,
     };
     resolving.delete(row.id);
     info.set(row.id, value);
@@ -823,6 +824,7 @@ async function metadataFor(tx, doc, account, visible = null) {
     role: info?.role ?? doc.role,
     inheritedRole: info ? info.inheritedRole : (doc.role === 'owner' ? null : doc.inheritedRole),
     parentId: info?.parentId ?? null,
+    anchorNodeId: info?.anchorNodeId ?? null,
     collaborative: info?.collaborative ?? Boolean(doc.shared),
     referenceIds: doc.shared ? [] : (refs.get(doc.id) ?? []),
   };
@@ -968,6 +970,7 @@ app.get('/api/projects', async (req, res) => {
       id: row.id, shared: row.shared, title: row.title, updated_at: row.updated_at,
       data: row.data, data_bytes: row.data_bytes, role: info.role, count: row.count,
       creator: row.creator, parentId: info.parentId, collaborative: info.collaborative,
+      anchorNodeId: info.anchorNodeId,
       inheritedRole: info.inheritedRole,
       referenceIds: row.shared ? [] : (refs.get(row.id) ?? []),
       ...(row.shared ? {} : {
@@ -981,22 +984,34 @@ app.get('/api/projects', async (req, res) => {
 });
 app.post('/api/projects', async (req, res) => {
   const data = validateGraph(project.parse(req.body));
-  const parentId = z.object({ parentId: z.uuid().nullable().optional() }).parse(req.body).parentId ?? null;
+  const parentInput = z.object({
+    parentId: z.uuid().nullable().optional(),
+    anchorNodeId: z.string().min(1).max(140).regex(/^[\w.:-]+$/)
+      .refine(value => !value.startsWith('link:')).nullable().optional(),
+  }).parse(req.body);
+  const parentId = parentInput.parentId ?? null;
+  const anchorNodeId = parentInput.anchorNodeId ?? null;
+  requireThat(anchorNodeId === null || parentId !== null, 400, '关联地点仅适用于子项目');
   const id = randomUUID();
   let targets = [req.user.id];
-  await withStorageLock(async () => {
+  await withStorageLock(() => db.transaction(async tx => {
     if (parentId) {
-      const parent = await load(db, parentId, req.user.id);
+      const parent = await load(tx, parentId, req.user.id, true);
       requireThat(parent.role === 'owner', 403, '仅所有者可创建子项目');
       requireThat(!parent.shared, 400, '仅完整项目可包含子项目');
+      if (anchorNodeId !== null) {
+        requireThat(parent.owner === req.user.id, 403, '仅所有者可关联父项目地点');
+        const nodes = Array.isArray(parent.data?.nodes) ? parent.data.nodes : [];
+        requireThat(nodes.some(node => node && node.id === anchorNodeId), 400, '关联地点不存在');
+      }
     }
-    await checkQuota(db, req.user.id, await documentBytes(db, data));
-    await db.query(`INSERT INTO documents (id,owner,shared,data,parent_id,phase)
-      VALUES ($1,$2,false,$3,$4,'planning')`,
-      [id, req.user.id, JSON.stringify(data), parentId]);
-    const created = await docStub(db, id);
-    targets = [...new Set([req.user.id, ...await affectedAccounts(db, [created])])];
-  });
+    await checkQuota(tx, req.user.id, await documentBytes(tx, data));
+    await tx.query(`INSERT INTO documents (id,owner,shared,data,parent_id,anchor_node_id,phase)
+      VALUES ($1,$2,false,$3,$4,$5,'planning')`,
+      [id, req.user.id, JSON.stringify(data), parentId, anchorNodeId]);
+    const created = await docStub(tx, id);
+    targets = [...new Set([req.user.id, ...await affectedAccounts(tx, [created])])];
+  }));
   if ((data.nodes?.length ?? 0) > 0 || (data.routes?.length ?? 0) > 0) {
     tileManager.scheduleProjectSync(id, data, undefined, tileOptions(req.user.id));
   }
@@ -1013,6 +1028,7 @@ app.get('/api/projects/:id', async (req, res) => {
     role: meta.role, links: await buildLinks(db, doc, account, visible),
     members: doc.role === 'owner' ? await directMembersOf(db, doc.id) : [],
     parentId: meta.parentId, collaborative: meta.collaborative,
+    anchorNodeId: meta.anchorNodeId,
     inheritedRole: meta.inheritedRole, referenceIds: meta.referenceIds,
     ...(doc.shared ? {} : {
       phase: doc.phase ?? null,
@@ -1332,6 +1348,25 @@ mutate('/members', async (tx, doc, body, targets) => {
   await tx.query('DELETE FROM invitations WHERE invitee=$1 AND project=ANY($2::uuid[])',
     [member.id, subtree]);
   return {};
+});
+mutate('/anchor', async (tx, doc, body) => {
+  requireThat(!doc.shared, 400, '旧共享路段不支持关联地点');
+  const { anchorNodeId } = z.object({
+    anchorNodeId: z.string().min(1).max(140).regex(/^[\w.:-]+$/)
+      .refine(value => !value.startsWith('link:')).nullable(),
+  }).parse(body);
+  if (anchorNodeId !== null) {
+    requireThat(doc.parent_id, 400, '仅子项目可关联父项目地点');
+    const parent = await one(tx,
+      'SELECT id,owner,shared,data FROM documents WHERE id=$1 FOR UPDATE', [doc.parent_id]);
+    requireThat(parent, 404, '父项目不存在');
+    requireThat(parent.owner === doc.owner, 403, '仅所有者可关联父项目地点');
+    requireThat(!parent.shared, 400, '仅完整项目可关联父项目地点');
+    const nodes = Array.isArray(parent.data?.nodes) ? parent.data.nodes : [];
+    requireThat(nodes.some(node => node && node.id === anchorNodeId), 400, '关联地点不存在');
+  }
+  await tx.query('UPDATE documents SET anchor_node_id=$2 WHERE id=$1', [doc.id, anchorNodeId]);
+  return { ok: true };
 });
 mutate('/links', async (tx, doc, body) => {
   requireThat(!doc.shared, 400, '请选择个人行程');

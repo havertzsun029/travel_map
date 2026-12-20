@@ -2,9 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Database, Layers, Loader2, Users } from 'lucide-react';
 import { api, cacheTiles, tileStatus, type Role, type TileCacheStatus } from './cloud';
 import { createBlankProject } from './presets/samples';
-import type { LngLat, ProjectData } from './types';
+import type { LngLat, MapNode, ProjectData } from './types';
 import type { WorkspaceProps } from './Workspace';
 import { ProjectNav } from './components/ProjectNav';
+import { titleOf } from './components/projectTree';
+import type { PlaceChildRequest } from './components/placeFlow';
 import {
   AddReferenceDialog, AddToTripDialog, LegacyLinksDialog, LegacyShareDialog, MembersDialog, NewChildDialog,
 } from './components/ProjectDialogs';
@@ -46,6 +48,7 @@ export function CloudBar({
   viewport,
   hasContent,
   onFitProject,
+  childRequest,
   children,
 }: {
   workspace: WorkspaceProps;
@@ -53,6 +56,7 @@ export function CloudBar({
   viewport: { center: LngLat; zoom: number };
   hasContent: boolean;
   onFitProject?: () => void;
+  childRequest?: PlaceChildRequest | null;
   children: (status: ReactNode, actions: ReactNode) => ReactNode;
 }) {
   const { session, library, online, open } = workspace;
@@ -64,6 +68,8 @@ export function CloudBar({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [childAnchorNodeId, setChildAnchorNodeId] = useState<string>();
+  const handledChildRequest = useRef<number>();
   const [tiles, setTiles] = useState<TileCacheStatus | null>(null);
   const [cachingTiles, setCachingTiles] = useState(false);
   const prevStatusRef = useRef(session.status);
@@ -94,6 +100,32 @@ export function CloudBar({
     }, 1200);
     return () => window.clearInterval(timer);
   }, [tiles?.syncing, doc.id]);
+
+  const childRequestNonce = childRequest?.nonce;
+  const childRequestNodeId = childRequest?.nodeId;
+  const childRequestProjectId = childRequest?.projectId;
+  useEffect(() => {
+    if (childRequestNonce === undefined || !childRequestNodeId) return;
+    if (childRequestProjectId && childRequestProjectId !== doc.id) return;
+    if (handledChildRequest.current === childRequestNonce) return;
+    handledChildRequest.current = childRequestNonce;
+    if (doc.shared || doc.role !== 'owner' || session.revoked) return;
+    const node = session.draft.nodes.find(item =>
+      item.id === childRequestNodeId && !item.id.startsWith('link:'));
+    if (!node) {
+      setError('该地点已不存在，无法创建关联子项目');
+      setNotice('');
+      setPanel(undefined);
+      setChildAnchorNodeId(undefined);
+      setNavOpen(true);
+      return;
+    }
+    setError('');
+    setNotice('');
+    setNavOpen(false);
+    setChildAnchorNodeId(node.id);
+    setPanel('child');
+  }, [childRequestNonce, childRequestNodeId, childRequestProjectId, doc.id, doc.shared, doc.role, session]);
 
   async function handleCacheTiles() {
     if (doc.role === 'viewer' || cachingTiles) return;
@@ -150,11 +182,13 @@ export function CloudBar({
     setError('');
     setNotice('');
     setNavOpen(false);
+    if (next === 'child') setChildAnchorNodeId(undefined);
     setPanel(next);
   }
 
   function closePanel() {
     setPanel(undefined);
+    setChildAnchorNodeId(undefined);
     setError('');
     setNotice('');
   }
@@ -172,6 +206,7 @@ export function CloudBar({
       }
       setNavOpen(false);
       setPanel(undefined);
+      setChildAnchorNodeId(undefined);
       await open(id);
     } catch (err) {
       setError(problem(err));
@@ -190,11 +225,35 @@ export function CloudBar({
         setError(session.message || '请先保存行程');
         return false;
       }
-      const style = 'style' in session.draft ? session.draft.style : createBlankProject().style;
-      const data = childProjectData(style, viewport, title);
-      const result = await api<{ id: string }>('/projects', { ...data, parentId: doc.id });
+      const freshDoc = session.doc;
+      if (freshDoc.shared || freshDoc.role !== 'owner' || session.revoked) {
+        setError('仅所有者可创建子项目');
+        return false;
+      }
+      const draft = session.draft;
+      let anchorNode: MapNode | undefined;
+      if (childAnchorNodeId) {
+        anchorNode = draft.nodes.find(node =>
+          node.id === childAnchorNodeId && !node.id.startsWith('link:'));
+        if (!anchorNode) {
+          setError('关联地点已不存在，请关闭后重新选择地点');
+          return false;
+        }
+      }
+      const style = 'style' in draft ? draft.style : createBlankProject().style;
+      const childViewport = anchorNode
+        ? { center: [anchorNode.lng, anchorNode.lat] as LngLat, zoom: 12 }
+        : { center: [viewport.center[0], viewport.center[1]] as LngLat, zoom: viewport.zoom };
+      const data = childProjectData(style, childViewport, title);
+      const body: ProjectData & { parentId: string; anchorNodeId?: string } = {
+        ...data,
+        parentId: freshDoc.id,
+      };
+      if (anchorNode) body.anchorNodeId = anchorNode.id;
+      const result = await api<{ id: string }>('/projects', body);
       await refreshList();
       setPanel(undefined);
+      setChildAnchorNodeId(undefined);
       await open(result.id);
       return true;
     } catch (err) {
@@ -228,6 +287,22 @@ export function CloudBar({
     return runAction(async () => {
       await api(session.path + '/members', { username, role });
     });
+  }
+
+  async function setChildAnchor(childId: string, anchorNodeId: string | null): Promise<boolean> {
+    if (busy || doc.shared || doc.role !== 'owner') return false;
+    const child = library.projects.find(project => project.id === childId);
+    if (!child || child.shared || child.parentId !== doc.id || child.role !== 'owner') return false;
+    const nextAnchor = anchorNodeId || null;
+    const ok = await runAction(async () => {
+      await api(`/projects/${encodeURIComponent(childId)}/anchor`, { anchorNodeId: nextAnchor });
+    });
+    if (ok) {
+      setNotice(nextAnchor
+        ? `已更新「${titleOf(child)}」的关联地点`
+        : `已取消「${titleOf(child)}」的地点关联`);
+    }
+    return ok;
   }
 
   async function shareSegment(name: string, ids: string[]) {
@@ -322,17 +397,28 @@ export function CloudBar({
       </button>
     )}
   </>;
+  const childAnchorNode = panel === 'child' && childAnchorNodeId
+    ? session.draft.nodes.find(node =>
+      node.id === childAnchorNodeId && !node.id.startsWith('link:'))
+    : undefined;
+  const childAnchorMissing = Boolean(panel === 'child' && childAnchorNodeId && !childAnchorNode);
 
   return <>
     {children(status, actions)}
     {navOpen && <ProjectNav doc={doc} library={library} canManageCurrent={canManage} busy={busy}
-      onFitProject={onFitProject}
+      onFitProject={onFitProject} parentNodes={session.draft.nodes}
+      onSetChildAnchor={setChildAnchor}
       error={error} notice={notice} triggerRef={triggerRef} onClose={closeNav}
       onOpenProject={id => void openProject(id)} onCreateChild={() => openPanel('child')}
       onAddReference={() => openPanel('references')} onRemoveReference={id => void removeReference(id)}
       onAddToTrip={() => openPanel('add-to')} />}
-    {panel === 'child' && <NewChildDialog parentTitle={session.draft.title || '未命名行程'} collaborative={session.collaborative} busy={busy}
-      error={error} onClose={closePanel} onCreate={createChild} />}
+    {panel === 'child' && <NewChildDialog key={childAnchorNodeId ?? 'plain'}
+      parentTitle={session.draft.title || '未命名行程'} collaborative={session.collaborative}
+      busy={busy} error={error}
+      initialName={childAnchorNode?.name ?? '未命名子项目'}
+      anchorTitle={childAnchorNode?.name}
+      anchorMissing={childAnchorMissing}
+      onClose={closePanel} onCreate={createChild} />}
     {panel === 'members' && <MembersDialog doc={doc} library={library} online={online} busy={busy}
       error={error} onClose={closePanel} onSetMember={setMember}
       onOpenLegacyShare={canManage ? () => openPanel('share') : undefined}

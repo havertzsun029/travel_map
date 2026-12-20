@@ -18,6 +18,7 @@ export type Summary = {
   node_count?: number; days?: number; theme_id?: string; data_bytes?: number;
   tile_bytes?: number; total_bytes?: number; preview?: ProjectPreview;
   parentId?: string | null;
+  anchorNodeId?: string | null;
   collaborative?: boolean;
   inheritedRole?: InheritedRole | null;
   referenceIds?: string[];
@@ -45,6 +46,7 @@ export type CloudDoc = {
   id: string; role: Role; shared: boolean; revision: number; data: Graph | ProjectData;
   links: Link[]; members: CloudMember[];
   parentId?: string | null;
+  anchorNodeId?: string | null;
   collaborative?: boolean;
   inheritedRole?: InheritedRole | null;
   referenceIds?: string[];
@@ -385,7 +387,8 @@ function sameCloudDoc(a: CloudDoc, b: CloudDoc): boolean {
   return a.id === b.id && a.role === b.role && a.shared === b.shared &&
     a.revision === b.revision && sameData(a.data, b.data) && sameData(a.links, b.links) &&
     sameData(a.members, b.members) && sameData(a.inheritedMembers, b.inheritedMembers) &&
-    sameData(a.parentId, b.parentId) && a.collaborative === b.collaborative &&
+    sameData(a.parentId, b.parentId) && sameData(a.anchorNodeId, b.anchorNodeId) &&
+    a.collaborative === b.collaborative &&
     a.inheritedRole === b.inheritedRole && sameData(a.referenceIds, b.referenceIds);
 }
 
@@ -403,7 +406,7 @@ function normalizeFreshDoc(doc: CloudDoc, previous: CloudDoc): CloudDoc {
 function withoutAccess(doc: CloudDoc): CloudDoc {
   return {
     ...doc, role: 'viewer', links: [], members: [], inheritedMembers: [],
-    referenceIds: [], parentId: null, inheritedRole: null,
+    referenceIds: [], parentId: null, anchorNodeId: null, inheritedRole: null,
   };
 }
 
@@ -663,6 +666,7 @@ export class EditorSession {
               role: fresh.role,
               inheritedRole: fresh.inheritedRole,
               parentId: fresh.parentId,
+              anchorNodeId: fresh.anchorNodeId,
               members: fresh.members,
               inheritedMembers: fresh.inheritedMembers,
               links: fresh.links,

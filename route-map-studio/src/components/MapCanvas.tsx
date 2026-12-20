@@ -60,6 +60,8 @@ import {
   getEdgeDistanceKm,
 } from '../engine/distance';
 import { FloatingSearchBar } from './FloatingSearchBar';
+import { PlaceContextToolbar } from './PlaceChildrenPopover';
+import type { PlaceChildren } from './placeChildren';
 
 interface MapCanvasProps {
   zenMode?: boolean;
@@ -99,6 +101,7 @@ interface MapCanvasProps {
   onCropRectChange: (rect: CropRect) => void;
   cloudTileBase?: string;
   cloudToken?: string;
+  placeChildren?: PlaceChildren;
 }
 
 type DragState =
@@ -150,6 +153,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   onCropRectChange,
   cloudTileBase,
   cloudToken,
+  placeChildren,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -159,6 +163,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredRouteId, setHoveredRouteId] = useState<string | null>(null);
   const [previewSearchResult, setPreviewSearchResult] = useState<SearchResult | null>(null);
+  const [placePickerNodeId, setPlacePickerNodeId] = useState<string | null>(null);
   const dragRef = useRef<DragState>(null);
 
   const cloudTokenRef = useRef(cloudToken);
@@ -382,6 +387,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       if (toolMode === 'add-node') {
         onMapClickAddNode(e.lngLat.lng, e.lngLat.lat);
       } else if (toolMode === 'select') {
+        setPlacePickerNodeId(null);
         onSelectNode(null);
         onSelectRoute(null);
       }
@@ -399,6 +405,16 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       setMousePos(null);
     }
   }, [toolMode, connectFromId]);
+
+  useEffect(() => {
+    if (toolMode !== 'select' || zenMode) setPlacePickerNodeId(null);
+  }, [toolMode, zenMode]);
+
+  useEffect(() => {
+    if (placePickerNodeId && placePickerNodeId !== selectedNodeId) {
+      setPlacePickerNodeId(null);
+    }
+  }, [placePickerNodeId, selectedNodeId]);
 
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
@@ -513,6 +529,52 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const previewPx = previewSearchResult
     ? project([previewSearchResult.lng, previewSearchResult.lat])
     : null;
+  const selectedLocalNode = useMemo(() => {
+    if (!selectedNodeId || selectedNodeId.startsWith('link:')) return null;
+    return nodeMap.get(selectedNodeId) ?? null;
+  }, [selectedNodeId, nodeMap]);
+  const selectedLocalNodePos = selectedLocalNode
+    ? nodePositions.get(selectedLocalNode.id) ?? null
+    : null;
+
+  const markerRadiusForNode = (node: MapNode) => {
+    const base = node.tier === 'major' ? styleConfig.majorDotRadius : styleConfig.minorDotRadius;
+    return Math.max(base, getMarkerOuterRadius(base, node.icon));
+  };
+
+  const handleNodeContextMenu = (e: React.MouseEvent, nodeId: string) => {
+    if (zenMode || toolMode !== 'select' || nodeId.startsWith('link:')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onSelectNode(nodeId);
+    onSelectRoute(null);
+    setPlacePickerNodeId(null);
+  };
+
+  const handleNodeClick = (e: React.MouseEvent, nodeId: string) => {
+    if (zenMode || toolMode !== 'select' || nodeId.startsWith('link:')) return;
+    e.stopPropagation();
+    onSelectNode(nodeId);
+    onSelectRoute(null);
+    setPlacePickerNodeId(null);
+  };
+
+  const handleNodeDoubleClick = (e: React.MouseEvent, nodeId: string) => {
+    if (zenMode || toolMode !== 'select' || nodeId.startsWith('link:')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const nodeChildren = placeChildren?.byNode.get(nodeId) ?? [];
+    onSelectNode(nodeId);
+    onSelectRoute(null);
+    if (nodeChildren.length === 1) {
+      setPlacePickerNodeId(null);
+      placeChildren?.onOpen(nodeChildren[0].id);
+    } else if (nodeChildren.length > 1) {
+      setPlacePickerNodeId(nodeId);
+    } else {
+      setPlacePickerNodeId(null);
+    }
+  };
 
   const handleRouteDoubleClick = (
     e: React.MouseEvent,
@@ -959,7 +1021,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 }`}
                 onMouseEnter={() => setHoveredNodeId(node.id)}
                 onMouseLeave={() => setHoveredNodeId(null)}
+                onClick={(e) => handleNodeClick(e, node.id)}
                 onPointerDown={(e) => {
+                  if (toolMode === 'select' && !isLink && e.button !== 0) return;
                   e.stopPropagation();
                   if (isLink) {
                     onSelectNode(node.id);
@@ -972,9 +1036,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                   }
                   onSelectNode(node.id);
                   onSelectRoute(null);
+                  if (toolMode === 'select') setPlacePickerNodeId(null);
                   mapRef.current?.dragPan.disable();
                   dragRef.current = { type: 'node', nodeId: node.id, moved: false, pushed: false };
                 }}
+                onContextMenu={(e) => handleNodeContextMenu(e, node.id)}
+                onDoubleClick={(e) => handleNodeDoubleClick(e, node.id)}
               >
                 <circle r={Math.max(15, haloR)} fill="transparent" />
 
@@ -1147,7 +1214,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 style={{
                   filter: isSelected ? 'drop-shadow(0 0 6px rgba(56,189,248,0.55))' : undefined,
                 }}
+                onClick={(e) => handleNodeClick(e, node.id)}
                 onPointerDown={(e) => {
+                  if (toolMode === 'select' && !isLink && e.button !== 0) return;
                   e.stopPropagation();
                   if (isLink) {
                     onSelectNode(node.id);
@@ -1160,6 +1229,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                   }
                   onSelectNode(node.id);
                   onSelectRoute(null);
+                  if (toolMode === 'select') setPlacePickerNodeId(null);
                   mapRef.current?.dragPan.disable();
                   dragRef.current = {
                     type: 'label',
@@ -1170,6 +1240,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                     pushed: false,
                   };
                 }}
+                onContextMenu={(e) => handleNodeContextMenu(e, node.id)}
+                onDoubleClick={(e) => handleNodeDoubleClick(e, node.id)}
               >
                 {node.name}
               </text>
@@ -1177,6 +1249,57 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           })}
         </g>
       </svg>
+
+      {/* 8. Linked-child cue + contextual place toolbar (HTML overlay, outside exports) */}
+      {!zenMode &&
+        sortedNodes.map((node) => {
+          if (node.id.startsWith('link:')) return null;
+          const nodeChildren = placeChildren?.byNode.get(node.id);
+          if (!nodeChildren || nodeChildren.length === 0) return null;
+          const pos = nodePositions.get(node.id);
+          if (!pos) return null;
+          const offset = markerRadiusForNode(node) + 4;
+          return (
+            <span
+              key={`place-cue-${node.id}`}
+              className="rms-place-cue"
+              aria-hidden="true"
+              style={{
+                transform: `translate(${pos[0] + offset}px, ${pos[1] - offset}px) translate(-50%, -50%)`,
+              }}
+            />
+          );
+        })}
+
+      {!zenMode && toolMode === 'select' && selectedLocalNode && selectedLocalNodePos && (
+        <PlaceContextToolbar
+          nodeId={selectedLocalNode.id}
+          nodeName={selectedLocalNode.name}
+          anchor={selectedLocalNodePos}
+          anchorRadius={markerRadiusForNode(selectedLocalNode)}
+          viewportWidth={viewportSize.width}
+          viewportHeight={viewportSize.height}
+          childProjects={placeChildren?.byNode.get(selectedLocalNode.id) ?? []}
+          canCreate={Boolean(placeChildren?.canCreate)}
+          pickerOpen={placePickerNodeId === selectedLocalNode.id}
+          onPickerOpenChange={(open) =>
+            setPlacePickerNodeId(open ? selectedLocalNode.id : null)
+          }
+          onCreate={(nodeId) => {
+            setPlacePickerNodeId(null);
+            placeChildren?.onCreate(nodeId);
+          }}
+          onOpen={(childId) => {
+            setPlacePickerNodeId(null);
+            placeChildren?.onOpen(childId);
+          }}
+          onDismiss={() => {
+            setPlacePickerNodeId(null);
+            onSelectNode(null);
+            onSelectRoute(null);
+          }}
+        />
+      )}
 
       {/* Live Editorial Poster HUD Overlay (WYSIWYG inside crop frame) */}
       {styleConfig.hud.showPosterHud && (

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
-  ChevronDown, ChevronRight, FolderPlus, Link2, Lock, Map as MapIcon, Plus, Scan, Unlink, X,
+  ChevronDown, ChevronRight, FolderPlus, Link2, Lock, Map as MapIcon, MapPin, Plus, Scan, Unlink, X,
 } from 'lucide-react';
 import type { CloudDoc, Library, ProjectPreview, Role, Summary } from '../cloud';
+import type { MapNode } from '../types';
 import { layoutPreview } from './RouteThumbnail';
 import { ancestorIds, buildProjectTree, byRecent, subtreeIds, titleOf } from './projectTree';
+import { anchorNodeIdOf, directChildProjects } from './placeFlow';
 import './project-ui.css';
+import './place-flow.css';
 
 const labels: Record<Role, string> = { owner: '所有者', editor: '可编辑', viewer: '只读' };
 
@@ -25,7 +28,7 @@ function LayerPreview({ preview, themeId }: { preview?: ProjectPreview; themeId?
   const height = 48;
   const { style, nodes, routes, fit, empty } = layoutPreview(preview, themeId, width, height, 0.68);
   if (empty) {
-    return <span className="project-layer-preview is-empty" aria-hidden="true"><MapIcon size={13} /></span>;
+    return <span className="project-layer-preview is-empty" aria-hidden="true"><MapIcon size={16} /></span>;
   }
   return <span className="project-layer-preview" aria-hidden="true">
     <svg viewBox={`0 0 ${width} ${height}`} className="block h-full w-full">
@@ -66,6 +69,8 @@ interface ProjectNavProps {
   onRemoveReference: (id: string) => void;
   onAddToTrip: () => void;
   onFitProject?: () => void;
+  parentNodes?: MapNode[];
+  onSetChildAnchor?: (childId: string, anchorNodeId: string | null) => Promise<boolean> | void;
 }
 
 interface BranchProps {
@@ -90,20 +95,20 @@ function ReferenceRow({ item, busy, canManage, onOpenProject, onRemoveReference 
 }) {
   return <li className="project-tree-ref">
     <div className="project-tree-row is-reference">
-      <span className="project-tree-toggle" aria-hidden="true"><Link2 size={12} /></span>
+      <span className="project-tree-toggle" aria-hidden="true"><Link2 size={16} /></span>
       <button type="button" className="project-tree-main" disabled={busy}
         title={`${item.title} · 已添加到当前项目${item.role ? ' · ' + labels[item.role] : ''}`}
         onClick={() => onOpenProject(item.id)}>
         <LayerPreview preview={item.project?.preview} themeId={item.project?.theme_id} />
         <span className="project-tree-title">{item.title}</span>
-        {item.role === 'viewer' && <Lock size={12} className="project-tree-lock" aria-label="只读" />}
+        {item.role === 'viewer' && <Lock size={16} className="project-tree-lock" aria-label="只读" />}
         {item.project && <span className="project-tree-meta">{projectMeta(item.project)}</span>}
       </button>
       {canManage && <button type="button" className="project-tree-unlink" disabled={busy}
         title="从当前项目移除（不删除原项目）"
         aria-label={`从当前项目移除 ${item.title}（不删除原项目）`}
         onClick={() => onRemoveReference(item.id)}>
-        <Unlink size={11} /><span>移除</span>
+        <Unlink size={16} /><span>移除</span>
       </button>}
     </div>
   </li>;
@@ -123,7 +128,7 @@ function TreeBranch({
       {hasEntries ? <button type="button" className="project-tree-toggle"
         aria-label={`${isOpen ? '折叠' : '展开'} ${title} 的下级`} aria-expanded={isOpen}
         onClick={() => toggle(project.id)}>
-        {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
       </button> : <span className="project-tree-toggle" aria-hidden="true" />}
       <button type="button" className="project-tree-main" disabled={busy}
         aria-current={isCurrent ? 'page' : undefined}
@@ -131,7 +136,7 @@ function TreeBranch({
         onClick={() => onOpenProject(project.id)}>
         <LayerPreview preview={project.preview} themeId={project.theme_id} />
         <span className="project-tree-title">{title}</span>
-        {project.role === 'viewer' && <Lock size={12} className="project-tree-lock" aria-label="只读" />}
+        {project.role === 'viewer' && <Lock size={16} className="project-tree-lock" aria-label="只读" />}
         <span className="project-tree-meta">{projectMeta(project)}</span>
       </button>
     </div>
@@ -148,9 +153,11 @@ function TreeBranch({
 export function ProjectNav({
   doc, library, canManageCurrent, busy, error, notice, triggerRef, onClose,
   onOpenProject, onCreateChild, onAddReference, onRemoveReference, onAddToTrip, onFitProject,
+  parentNodes, onSetChildAnchor,
 }: ProjectNavProps) {
   const panelRef = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [anchorDrafts, setAnchorDrafts] = useState<Record<string, string>>({});
   const seeded = useRef('');
 
   const completeProjects = useMemo(
@@ -203,6 +210,41 @@ export function ProjectNav({
     };
   }, [completeProjects, directReferenceIds, fullTree.children]);
 
+  const directChildren = useMemo(
+    () => directChildProjects(library.projects, doc.id),
+    [library.projects, doc.id],
+  );
+  const placeNodes = useMemo(
+    () => (parentNodes ?? doc.data.nodes).filter(node => !node.id.startsWith('link:')),
+    [parentNodes, doc.data.nodes],
+  );
+  const placeNodeById = useMemo(
+    () => new Map<string, MapNode>(placeNodes.map(node => [node.id, node] as const)),
+    [placeNodes],
+  );
+
+  useEffect(() => {
+    setAnchorDrafts(prev => {
+      let changed = false;
+      const next = { ...prev };
+      for (const child of directChildren) {
+        if (!(child.id in next)) continue;
+        const actual = anchorNodeIdOf(child) ?? '';
+        if (actual === next[child.id]) {
+          delete next[child.id];
+          changed = true;
+        }
+      }
+      for (const id of Object.keys(next)) {
+        if (!directChildren.some(child => child.id === id)) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [directChildren]);
+
   useEffect(() => {
     const key = `${doc.id}:${inCompleteTree ? '1' : '0'}`;
     if (seeded.current === key) return;
@@ -243,6 +285,30 @@ export function ProjectNav({
     });
   }
 
+  async function changeChildAnchor(child: Summary, anchorNodeId: string | null) {
+    if (!onSetChildAnchor || busy) return;
+    const draftValue = anchorNodeId ?? '';
+    setAnchorDrafts(prev => ({ ...prev, [child.id]: draftValue }));
+    try {
+      const result = await onSetChildAnchor(child.id, anchorNodeId);
+      if (result === false) {
+        setAnchorDrafts(prev => {
+          if (!(child.id in prev)) return prev;
+          const next = { ...prev };
+          delete next[child.id];
+          return next;
+        });
+      }
+    } catch {
+      setAnchorDrafts(prev => {
+        if (!(child.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[child.id];
+        return next;
+      });
+    }
+  }
+
   const isSharedWithMe = !doc.shared && doc.role !== 'owner';
   const canCreate = !doc.shared && doc.role === 'owner';
   const openRef = (id: string) => { void onOpenProject(id); };
@@ -252,52 +318,109 @@ export function ProjectNav({
   const fallbackCurrent = !doc.shared && !inCompleteTree;
   const hasAny = showOwned || showShared || oldShared.length > 0 || doc.shared || fallbackCurrent;
 
-  return <section ref={panelRef} id="project-nav" className="project-nav-popover"
+  return <section ref={panelRef} id="project-nav" className="project-nav-popover place-flow-nav"
     role="dialog" aria-modal="false" aria-label="项目导航" tabIndex={-1}>
     <header className="project-nav-head">
       <div className="min-w-0 flex-1">
         <div className="project-nav-kicker">
           项目{!doc.shared && <span className="project-nav-role">{labels[doc.role]}</span>}
-          {doc.role === 'viewer' && <Lock size={11} className="project-tree-lock" aria-label="只读" />}
+          {doc.role === 'viewer' && <Lock size={16} className="project-tree-lock" aria-label="只读" />}
         </div>
         <nav className="project-nav-crumbs" aria-label="上级项目路径">
           {ancestors.map(item => <span key={item.id} className="project-nav-crumb">
             <button type="button" disabled={busy} title={titleOf(item)} onClick={() => openRef(item.id)}>
               {titleOf(item)}
             </button>
-            <ChevronRight size={11} aria-hidden="true" />
+            <ChevronRight size={16} aria-hidden="true" />
           </span>)}
           <span className="project-nav-current" aria-current="page" title={currentTitle}>{currentTitle}</span>
         </nav>
       </div>
       <button type="button" className="studio-button studio-icon" aria-label="关闭项目导航" title="关闭"
-        onClick={onClose}><X size={15} /></button>
+        onClick={onClose}><X size={16} /></button>
     </header>
 
     {(canCreate || isSharedWithMe || Boolean(onFitProject)) && <div className="project-nav-actions">
       {canCreate && <>
         <button type="button" className="studio-button project-nav-action" disabled={busy}
           title="从当前视口和样式新建子项目" onClick={onCreateChild}>
-          <FolderPlus size={14} />新建子项目
+          <FolderPlus size={16} />新建子项目
         </button>
         <button type="button" className="studio-button project-nav-action" disabled={busy}
           title="把已有项目叠加显示到当前项目" onClick={onAddReference}>
-          <Link2 size={14} />添加已有项目
+          <Link2 size={16} />添加已有项目
         </button>
       </>}
       {isSharedWithMe && <button type="button" className="studio-button project-nav-action" disabled={busy}
         title="把当前共享项目添加到我的项目" onClick={onAddToTrip}>
-        <Plus size={14} />添加到我的旅行
+        <Plus size={16} />添加到我的旅行
       </button>}
       {onFitProject && <button type="button" className="studio-button project-nav-action" disabled={busy}
         title="显示当前项目和所有可见的下级路线"
-        onClick={() => { onClose(); onFitProject(); }}><Scan size={13} />查看全图</button>}
+        onClick={() => { onClose(); onFitProject(); }}><Scan size={16} />查看全图</button>}
     </div>}
 
     {error && <p role="alert" className="project-nav-message is-error">{error}</p>}
     {notice && <p role="status" className="project-nav-message">{notice}</p>}
 
     <div className="project-nav-scroll">
+      {directChildren.length > 0 && <section className="project-nav-group place-child-links"
+        aria-label="子项目地点关联">
+        <p className="project-nav-section">子项目地点</p>
+        <ul className="place-child-list">
+          {directChildren.map(child => {
+            const anchorId = anchorNodeIdOf(child);
+            const draft = anchorDrafts[child.id];
+            const effectiveAnchorId = draft !== undefined ? (draft || null) : anchorId;
+            const anchorNode = effectiveAnchorId ? placeNodeById.get(effectiveAnchorId) : undefined;
+            const detached = Boolean(effectiveAnchorId && !anchorNode);
+            const canEdit = canManageCurrent && child.role === 'owner' && Boolean(onSetChildAnchor);
+            const selectValue = draft !== undefined ? draft : (anchorNode ? anchorNode.id : anchorId ?? '');
+            const childTitle = titleOf(child);
+            const status = anchorNode
+              ? `关联地点：${anchorNode.name}`
+              : detached ? '关联地点已删除，已断开' : '未关联地点';
+            return <li key={child.id} className="place-child-row">
+              <div className="place-child-head">
+                <button type="button" className="place-child-title" disabled={busy}
+                  title={childTitle} onClick={() => openRef(child.id)}>
+                  <span className="project-tree-title">{childTitle}</span>
+                  <span className="project-tree-meta">{projectMeta(child)}</span>
+                </button>
+              </div>
+              <div className="place-child-anchor">
+                <MapPin size={16} aria-hidden="true" />
+                <span className={`place-child-status${detached ? ' is-detached' : ''}`}
+                  title={status}>{status}</span>
+              </div>
+              {canEdit && <div className="place-child-controls">
+                <label className="place-child-select-label">
+                  <span className="sr-only">为 {childTitle} 选择关联地点</span>
+                  <select className="place-child-select" value={selectValue} disabled={busy}
+                    aria-label={`为 ${childTitle} 选择关联地点`}
+                    onChange={event => {
+                      const next = event.target.value;
+                      void changeChildAnchor(child, next || null);
+                    }}>
+                    {detached && anchorId && draft === undefined && <option value={anchorId} disabled>
+                      已删除的地点
+                    </option>}
+                    <option value="">未关联地点</option>
+                    {placeNodes.map(node => <option key={node.id} value={node.id}>{node.name}</option>)}
+                  </select>
+                </label>
+                {effectiveAnchorId && <button type="button" className="place-child-clear"
+                  disabled={busy} aria-label={`取消 ${childTitle} 的地点关联`}
+                  title="取消关联（保留子项目）"
+                  onClick={() => void changeChildAnchor(child, null)}>
+                  <Unlink size={16} aria-hidden="true" />取消关联
+                </button>}
+              </div>}
+            </li>;
+          })}
+        </ul>
+      </section>}
+
       {fallbackCurrent && <section className="project-nav-group">
         <p className="project-nav-section">当前项目</p>
         <ul className="project-tree" aria-label="当前项目">
@@ -306,9 +429,9 @@ export function ProjectNav({
               <span className="project-tree-toggle" aria-hidden="true" />
               <button type="button" className="project-tree-main" disabled={busy} aria-current="page"
                 title={currentTitle} onClick={() => openRef(doc.id)}>
-                <span className="project-layer-preview is-empty" aria-hidden="true"><MapIcon size={13} /></span>
+                <span className="project-layer-preview is-empty" aria-hidden="true"><MapIcon size={16} /></span>
                 <span className="project-tree-title">{currentTitle}</span>
-                {doc.role === 'viewer' && <Lock size={12} className="project-tree-lock" aria-label="只读" />}
+                {doc.role === 'viewer' && <Lock size={16} className="project-tree-lock" aria-label="只读" />}
                 <span className="project-tree-meta">{countsMeta(doc.data.routes.length, doc.data.nodes.length)}</span>
               </button>
             </div>
@@ -348,9 +471,9 @@ export function ProjectNav({
               <span className="project-tree-toggle" aria-hidden="true" />
               <button type="button" className="project-tree-main" disabled={busy} aria-current="page"
                 title={currentTitle} onClick={() => openRef(doc.id)}>
-                <span className="project-layer-preview is-empty" aria-hidden="true"><MapIcon size={13} /></span>
+                <span className="project-layer-preview is-empty" aria-hidden="true"><MapIcon size={16} /></span>
                 <span className="project-tree-title">{currentTitle}</span>
-                {doc.role === 'viewer' && <Lock size={12} className="project-tree-lock" aria-label="只读" />}
+                {doc.role === 'viewer' && <Lock size={16} className="project-tree-lock" aria-label="只读" />}
                 <span className="project-tree-meta">{countsMeta(doc.data.routes.length, doc.data.nodes.length)}</span>
               </button>
             </div>
@@ -364,7 +487,7 @@ export function ProjectNav({
                 onClick={() => openRef(project.id)}>
                 <LayerPreview preview={project.preview} themeId={project.theme_id} />
                 <span className="project-tree-title">{titleOf(project)}</span>
-                {project.role === 'viewer' && <Lock size={12} className="project-tree-lock" aria-label="只读" />}
+                {project.role === 'viewer' && <Lock size={16} className="project-tree-lock" aria-label="只读" />}
                 <span className="project-tree-meta">{projectMeta(project)}</span>
               </button>
             </div>

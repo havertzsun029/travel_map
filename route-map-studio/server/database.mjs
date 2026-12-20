@@ -33,6 +33,7 @@ const schema = `
     updated_at timestamptz NOT NULL DEFAULT now()
   );
   ALTER TABLE documents ADD COLUMN IF NOT EXISTS parent_id uuid REFERENCES documents(id) ON DELETE RESTRICT;
+  ALTER TABLE documents ADD COLUMN IF NOT EXISTS anchor_node_id text;
   ALTER TABLE documents ADD COLUMN IF NOT EXISTS phase text CHECK (phase IN ('planning','traveling','completed'));
   ALTER TABLE documents ADD COLUMN IF NOT EXISTS start_date date;
   ALTER TABLE documents ADD COLUMN IF NOT EXISTS end_date date;
