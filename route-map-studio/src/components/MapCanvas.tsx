@@ -61,7 +61,8 @@ import {
 } from '../engine/distance';
 import { FloatingSearchBar } from './FloatingSearchBar';
 import { PlaceContextToolbar } from './PlaceChildrenPopover';
-import type { PlaceChildren } from './placeChildren';
+import type { PlaceChildProject, PlaceChildren } from './placeChildren';
+import { SpatialHoverPreview, SpatialOverlay } from './SpatialPreview';
 
 interface MapCanvasProps {
   zenMode?: boolean;
@@ -109,6 +110,8 @@ type DragState =
   | { type: 'node'; nodeId: string; moved: boolean; pushed: boolean }
   | { type: 'via'; routeId: string; viaIndex: number; moved: boolean; pushed: boolean }
   | null;
+
+const EMPTY_PLACE_CHILDREN: readonly PlaceChildProject[] = [];
 
 const MODE_BUTTONS: Array<{ id: RouteMode; label: string; icon: React.ReactNode }> = [
   { id: 'transit', label: '公交/地铁', icon: <BusFront className="w-3.5 h-3.5 shrink-0" /> },
@@ -164,7 +167,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const [hoveredRouteId, setHoveredRouteId] = useState<string | null>(null);
   const [previewSearchResult, setPreviewSearchResult] = useState<SearchResult | null>(null);
   const [placePickerNodeId, setPlacePickerNodeId] = useState<string | null>(null);
+  const [spatialPreviewNodeId, setSpatialPreviewNodeId] = useState<string | null>(null);
   const dragRef = useRef<DragState>(null);
+  const spatialHoverTimerRef = useRef<number | null>(null);
 
   const cloudTokenRef = useRef(cloudToken);
   cloudTokenRef.current = cloudToken;
@@ -190,6 +195,30 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   connectActiveRef.current = toolMode === 'connect' && Boolean(connectFromId);
 
   const prevStructureKeyRef = useRef<string>(styleStructureKey);
+
+  const clearSpatialPreview = useCallback(() => {
+    if (spatialHoverTimerRef.current !== null) {
+      window.clearTimeout(spatialHoverTimerRef.current);
+      spatialHoverTimerRef.current = null;
+    }
+    setSpatialPreviewNodeId(null);
+  }, []);
+
+  const handleNodeHoverEnter = (nodeId: string) => {
+    setHoveredNodeId(nodeId);
+  };
+
+  const handleNodeHoverLeave = (nodeId: string, event: React.MouseEvent) => {
+    const related = event.relatedTarget as Element | null;
+    if (
+      related &&
+      typeof related.closest === 'function' &&
+      related.closest('[data-hover-node]')?.getAttribute('data-hover-node') === nodeId
+    ) {
+      return;
+    }
+    setHoveredNodeId(current => (current === nodeId ? null : current));
+  };
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -222,6 +251,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     map.on('resize', handleMove);
     map.on('load', handleMove);
     map.on('moveend', handleMoveEnd);
+    map.on('movestart', clearSpatialPreview);
+    map.on('zoomstart', clearSpatialPreview);
+    map.on('dragstart', clearSpatialPreview);
 
     const ro = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -416,6 +448,44 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     }
   }, [placePickerNodeId, selectedNodeId]);
 
+  const hoveredHasPlaceChildren = Boolean(
+    hoveredNodeId &&
+    !hoveredNodeId.startsWith('link:') &&
+    (placeChildren?.byNode.get(hoveredNodeId)?.length ?? 0) > 0
+  );
+
+  useEffect(() => {
+    if (spatialHoverTimerRef.current !== null) {
+      window.clearTimeout(spatialHoverTimerRef.current);
+      spatialHoverTimerRef.current = null;
+    }
+    if (
+      dragRef.current ||
+      !hoveredNodeId ||
+      !hoveredHasPlaceChildren ||
+      toolMode !== 'select' ||
+      zenMode ||
+      selectedNodeId ||
+      placePickerNodeId
+    ) {
+      setSpatialPreviewNodeId(null);
+      return;
+    }
+    const previewNodeId = hoveredNodeId;
+    setSpatialPreviewNodeId(current => (current === previewNodeId ? current : null));
+    spatialHoverTimerRef.current = window.setTimeout(() => {
+      spatialHoverTimerRef.current = null;
+      if (dragRef.current) return;
+      setSpatialPreviewNodeId(previewNodeId);
+    }, 300);
+    return () => {
+      if (spatialHoverTimerRef.current !== null) {
+        window.clearTimeout(spatialHoverTimerRef.current);
+        spatialHoverTimerRef.current = null;
+      }
+    };
+  }, [hoveredNodeId, hoveredHasPlaceChildren, toolMode, zenMode, selectedNodeId, placePickerNodeId]);
+
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
       const container = containerRef.current;
@@ -536,6 +606,29 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const selectedLocalNodePos = selectedLocalNode
     ? nodePositions.get(selectedLocalNode.id) ?? null
     : null;
+  const placeChildProjects = useMemo<readonly PlaceChildProject[]>(() => {
+    if (!placeChildren) return EMPTY_PLACE_CHILDREN;
+    const items: PlaceChildProject[] = [];
+    for (const list of placeChildren.byNode.values()) {
+      for (const item of list) items.push(item);
+    }
+    return items;
+  }, [placeChildren]);
+  const hoverPreviewNode = spatialPreviewNodeId
+    ? nodeMap.get(spatialPreviewNodeId) ?? null
+    : null;
+  const hoverPreviewPos = hoverPreviewNode
+    ? nodePositions.get(hoverPreviewNode.id) ?? null
+    : null;
+  const hoverPreviewChildren = spatialPreviewNodeId
+    ? placeChildren?.byNode.get(spatialPreviewNodeId) ?? EMPTY_PLACE_CHILDREN
+    : EMPTY_PLACE_CHILDREN;
+  const showSpatialOverlay = Boolean(
+    placeChildren &&
+    placeChildren.showOverlays !== false &&
+    !zenMode &&
+    toolMode === 'select'
+  );
 
   const markerRadiusForNode = (node: MapNode) => {
     const base = node.tier === 'major' ? styleConfig.majorDotRadius : styleConfig.minorDotRadius;
@@ -733,13 +826,27 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   };
 
   return (
-    <div className="map-editor relative flex-1 h-full overflow-hidden bg-[#070707]">
+    <div
+      className="map-editor relative flex-1 h-full overflow-hidden bg-[#070707]"
+      onPointerDownCapture={clearSpatialPreview}
+      onMouseLeave={clearSpatialPreview}
+    >
       {/* MapLibre GL Canvas */}
       <div
         ref={containerRef}
         className={`w-full h-full ${
           toolMode === 'add-node' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
         }`}
+      />
+
+      {/* Direct child project spatial overlay (outside main SVG / exports, pointer-events none) */}
+      <SpatialOverlay
+        projects={placeChildProjects}
+        project={project}
+        viewportWidth={viewportSize.width}
+        viewportHeight={viewportSize.height}
+        zoom={liveZoom}
+        visible={showSpatialOverlay}
       />
 
       {/* Floating Top-Center Live POI Search Bar */}
@@ -1014,13 +1121,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 key={node.id}
                 transform={`translate(${x}, ${y})`}
                 opacity={dimmed ? 0.2 : 1}
+                data-hover-node={node.id}
                 className={`pointer-events-auto ${
                   isLink || toolMode === 'connect'
                     ? 'cursor-pointer'
                     : 'cursor-grab active:cursor-grabbing'
                 }`}
-                onMouseEnter={() => setHoveredNodeId(node.id)}
-                onMouseLeave={() => setHoveredNodeId(null)}
+                onMouseEnter={() => handleNodeHoverEnter(node.id)}
+                onMouseLeave={(e) => handleNodeHoverLeave(node.id, e)}
                 onClick={(e) => handleNodeClick(e, node.id)}
                 onPointerDown={(e) => {
                   if (toolMode === 'select' && !isLink && e.button !== 0) return;
@@ -1198,6 +1306,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 key={`label-${node.id}`}
                 x={lx}
                 y={ly}
+                data-hover-node={node.id}
                 fill={styleConfig.labelColor}
                 fontSize={fontSize}
                 fontFamily={buildFontStack(styleConfig.fontFamily)}
@@ -1214,6 +1323,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 style={{
                   filter: isSelected ? 'drop-shadow(0 0 6px rgba(56,189,248,0.55))' : undefined,
                 }}
+                onMouseEnter={() => handleNodeHoverEnter(node.id)}
+                onMouseLeave={(e) => handleNodeHoverLeave(node.id, e)}
                 onClick={(e) => handleNodeClick(e, node.id)}
                 onPointerDown={(e) => {
                   if (toolMode === 'select' && !isLink && e.button !== 0) return;
@@ -1249,6 +1360,27 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           })}
         </g>
       </svg>
+
+      {/* Hover preview for nodes with child projects (non-interactive, outside exports) */}
+      {!zenMode &&
+        toolMode === 'select' &&
+        !selectedNodeId &&
+        !placePickerNodeId &&
+        spatialPreviewNodeId &&
+        hoverPreviewNode &&
+        hoverPreviewPos &&
+        hoverPreviewChildren.length > 0 && (
+          <SpatialHoverPreview
+            key={hoverPreviewNode.id}
+            nodeId={hoverPreviewNode.id}
+            anchor={hoverPreviewPos}
+            anchorRadius={markerRadiusForNode(hoverPreviewNode)}
+            projects={hoverPreviewChildren}
+            viewportWidth={viewportSize.width}
+            viewportHeight={viewportSize.height}
+            preferBelow={selectedNodeId === hoverPreviewNode.id}
+          />
+        )}
 
       {/* 8. Linked-child cue + contextual place toolbar (HTML overlay, outside exports) */}
       {!zenMode &&

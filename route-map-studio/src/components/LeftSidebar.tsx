@@ -62,6 +62,7 @@ import type { PlaceChildren } from './placeChildren';
 
 interface LeftSidebarProps {
   viewer: boolean;
+  objectInspectorOpen?: boolean;
   nodes: MapNode[];
   routes: RouteEdge[];
   selectedNodeId: string | null;
@@ -219,6 +220,7 @@ function LinkReferenceBadge({
 
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   viewer,
+  objectInspectorOpen = false,
   nodes,
   routes,
   selectedNodeId,
@@ -445,20 +447,22 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               >
                 从此连线
               </button>
-              <button
-                onClick={() =>
-                  onUpdateNode(selectedNode.id, { hideLabel: !selectedNode.hideLabel }, true)
-                }
-                className={`rms-icon-btn${selectedNode.hideLabel ? ' is-active' : ''}`}
-                aria-pressed={selectedNode.hideLabel}
-                title={selectedNode.hideLabel ? '显示该站点文字标签' : '隐藏该站点文字标签'}
-              >
-                {selectedNode.hideLabel ? (
-                  <EyeOff size={16} />
-                ) : (
-                  <Eye size={16} />
-                )}
-              </button>
+              {!objectInspectorOpen && (
+                <button
+                  onClick={() =>
+                    onUpdateNode(selectedNode.id, { hideLabel: !selectedNode.hideLabel }, true)
+                  }
+                  className={`rms-icon-btn${selectedNode.hideLabel ? ' is-active' : ''}`}
+                  aria-pressed={selectedNode.hideLabel}
+                  title={selectedNode.hideLabel ? '显示该站点文字标签' : '隐藏该站点文字标签'}
+                >
+                  {selectedNode.hideLabel ? (
+                    <EyeOff size={16} />
+                  ) : (
+                    <Eye size={16} />
+                  )}
+                </button>
+              )}
               <button
                 onClick={() => onDeleteNode(selectedNode.id)}
                 className="rms-icon-btn is-danger"
@@ -469,72 +473,76 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </div>
           </div>
 
-          <input
-            type="text"
-            value={selectedNode.name}
-            onChange={(e) => onUpdateNode(selectedNode.id, { name: e.target.value })}
-            className="rms-input"
-            placeholder="显示地名"
-            aria-label="显示地名"
-          />
+          {!objectInspectorOpen && (
+            <>
+              <input
+                type="text"
+                value={selectedNode.name}
+                onChange={(e) => onUpdateNode(selectedNode.id, { name: e.target.value })}
+                className="rms-input"
+                placeholder="显示地名"
+                aria-label="显示地名"
+              />
 
-          <div className="rms-inspector-row">
-            <button
-              onClick={() => onUpdateNode(selectedNode.id, { tier: 'major' }, true)}
-              aria-pressed={selectedNode.tier === 'major'}
-              className={`rms-option${selectedNode.tier === 'major' ? ' is-active' : ''}`}
-            >
-              <Star size={14} className="fill-current" aria-hidden="true" />
-              主要
-            </button>
-            <button
-              onClick={() => onUpdateNode(selectedNode.id, { tier: 'minor' }, true)}
-              aria-pressed={selectedNode.tier === 'minor'}
-              className={`rms-option${selectedNode.tier === 'minor' ? ' is-active' : ''}`}
-            >
-              <Circle size={12} className="fill-current" aria-hidden="true" />
-              次要
-            </button>
-            <select
-              value={selectedNode.day ?? ''}
-              aria-label="归属天数"
-              onChange={(e) =>
-                onUpdateNode(
-                  selectedNode.id,
-                  { day: e.target.value ? parseInt(e.target.value, 10) : undefined },
-                  true
-                )
-              }
-              className="rms-select"
-            >
-              <option value="">不限天</option>
-              {DAY_OPTIONS.map((d) => (
-                <option key={d} value={d}>
-                  Day {d}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Minimal Semantic Node Marker Strip (Dot / Airport / Station / Port / Start / End) */}
-          <div className="rms-option-grid rms-icon-grid" role="group" aria-label="地点标记">
-            {NODE_ICON_ORDER.map((iconId) => {
-              const active = (selectedNode.icon ?? 'dot') === iconId;
-              return (
+              <div className="rms-inspector-row">
                 <button
-                  key={iconId}
-                  type="button"
-                  onClick={() => onUpdateNode(selectedNode.id, { icon: iconId }, true)}
-                  title={NODE_ICON_META[iconId].description}
-                  aria-pressed={active}
-                  className={`rms-option rms-icon-option${active ? ' is-active' : ''}`}
+                  onClick={() => onUpdateNode(selectedNode.id, { tier: 'major' }, true)}
+                  aria-pressed={selectedNode.tier === 'major'}
+                  className={`rms-option${selectedNode.tier === 'major' ? ' is-active' : ''}`}
                 >
-                  <NodeKindIcon icon={iconId} className="h-4 w-4" />
-                  <span>{NODE_ICON_META[iconId].shortLabel}</span>
+                  <Star size={14} className="fill-current" aria-hidden="true" />
+                  主要
                 </button>
-              );
-            })}
-          </div>
+                <button
+                  onClick={() => onUpdateNode(selectedNode.id, { tier: 'minor' }, true)}
+                  aria-pressed={selectedNode.tier === 'minor'}
+                  className={`rms-option${selectedNode.tier === 'minor' ? ' is-active' : ''}`}
+                >
+                  <Circle size={12} className="fill-current" aria-hidden="true" />
+                  次要
+                </button>
+                <select
+                  value={selectedNode.day ?? ''}
+                  aria-label="归属天数"
+                  onChange={(e) =>
+                    onUpdateNode(
+                      selectedNode.id,
+                      { day: e.target.value ? parseInt(e.target.value, 10) : undefined },
+                      true
+                    )
+                  }
+                  className="rms-select"
+                >
+                  <option value="">不限天</option>
+                  {DAY_OPTIONS.map((d) => (
+                    <option key={d} value={d}>
+                      Day {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Minimal Semantic Node Marker Strip (Dot / Airport / Station / Port / Start / End) */}
+              <div className="rms-option-grid rms-icon-grid" role="group" aria-label="地点标记">
+                {NODE_ICON_ORDER.map((iconId) => {
+                  const active = (selectedNode.icon ?? 'dot') === iconId;
+                  return (
+                    <button
+                      key={iconId}
+                      type="button"
+                      onClick={() => onUpdateNode(selectedNode.id, { icon: iconId }, true)}
+                      title={NODE_ICON_META[iconId].description}
+                      aria-pressed={active}
+                      className={`rms-option rms-icon-option${active ? ' is-active' : ''}`}
+                    >
+                      <NodeKindIcon icon={iconId} className="h-4 w-4" />
+                      <span>{NODE_ICON_META[iconId].shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
 
           <div className="rms-coord-grid">
             <label className="rms-coord-field">
@@ -642,61 +650,65 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </div>
           </div>
 
-          {/* 6-Mode Selector */}
-          <div className="rms-option-grid grid-cols-3">
-            {ROUTE_MODE_ORDER.map((mode) => (
-              <button
-                key={mode}
-                onClick={() =>
-                  onUpdateRoute(
-                    selectedRoute.id,
-                    {
-                      mode,
-                      transitSummary: undefined,
-                      transitOptions: undefined,
-                      selectedTransitOptionId: undefined,
-                      transitPreference: mode === 'transit' ? selectedTransitPref : undefined,
-                      curveArch:
-                        mode === 'flight'
-                          ? selectedRoute.curveArch ?? 0.24
-                          : mode === 'free-curve'
-                            ? selectedRoute.curveArch ?? 0.18
-                            : selectedRoute.curveArch,
-                    },
-                    mode !== 'free-curve' && mode !== 'flight'
-                  )
-                }
-                aria-pressed={selectedRoute.mode === mode}
-                className={`rms-option${selectedRoute.mode === mode ? ' is-active' : ''}`}
-                title={ROUTE_MODE_META[mode].description}
-              >
-                <ModeIcon mode={mode} className="rms-mode-icon h-4 w-4" />
-                <span className="truncate">{ROUTE_MODE_META[mode].shortLabel}</span>
-              </button>
-            ))}
-          </div>
+          {!objectInspectorOpen && (
+            <>
+              {/* 6-Mode Selector */}
+              <div className="rms-option-grid grid-cols-3">
+                {ROUTE_MODE_ORDER.map((mode) => (
+                  <button
+                    key={mode}
+                    onClick={() =>
+                      onUpdateRoute(
+                        selectedRoute.id,
+                        {
+                          mode,
+                          transitSummary: undefined,
+                          transitOptions: undefined,
+                          selectedTransitOptionId: undefined,
+                          transitPreference: mode === 'transit' ? selectedTransitPref : undefined,
+                          curveArch:
+                            mode === 'flight'
+                              ? selectedRoute.curveArch ?? 0.24
+                              : mode === 'free-curve'
+                                ? selectedRoute.curveArch ?? 0.18
+                                : selectedRoute.curveArch,
+                        },
+                        mode !== 'free-curve' && mode !== 'flight'
+                      )
+                    }
+                    aria-pressed={selectedRoute.mode === mode}
+                    className={`rms-option${selectedRoute.mode === mode ? ' is-active' : ''}`}
+                    title={ROUTE_MODE_META[mode].description}
+                  >
+                    <ModeIcon mode={mode} className="rms-mode-icon h-4 w-4" />
+                    <span className="truncate">{ROUTE_MODE_META[mode].shortLabel}</span>
+                  </button>
+                ))}
+              </div>
 
-          {/* Day Picker row */}
-          <div className="flex items-center justify-between gap-2">
-            <span className="rms-meta">归属天数</span>
-            <select
-              value={selectedRoute.day ?? ''}
-              aria-label="归属天数"
-              onChange={(e) =>
-                onUpdateRoute(selectedRoute.id, {
-                  day: e.target.value ? parseInt(e.target.value, 10) : undefined,
-                })
-              }
-              className="rms-select rms-day-select"
-            >
-              <option value="">不限天</option>
-              {DAY_OPTIONS.map((d) => (
-                <option key={d} value={d}>
-                  Day {d}
-                </option>
-              ))}
-            </select>
-          </div>
+              {/* Day Picker row */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="rms-meta">归属天数</span>
+                <select
+                  value={selectedRoute.day ?? ''}
+                  aria-label="归属天数"
+                  onChange={(e) =>
+                    onUpdateRoute(selectedRoute.id, {
+                      day: e.target.value ? parseInt(e.target.value, 10) : undefined,
+                    })
+                  }
+                  className="rms-select rms-day-select"
+                >
+                  <option value="">不限天</option>
+                  {DAY_OPTIONS.map((d) => (
+                    <option key={d} value={d}>
+                      Day {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
 
           {/* Public Transit Manual Selection & Customization Panel */}
           {selectedRoute.mode === 'transit' && (
@@ -806,21 +818,23 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </div>
               )}
 
-              <div className="rms-line-row">
-                <span>线路名</span>
-                <input
-                  type="text"
-                  value={selectedRoute.transitSummary ?? ''}
-                  aria-label="线路名"
-                  onChange={(e) =>
-                    onUpdateRoute(selectedRoute.id, {
-                      transitSummary: e.target.value || undefined,
-                    })
-                  }
-                  placeholder="手动填写线路（如 城巴 260 / 港岛线）"
-                  className="rms-input"
-                />
-              </div>
+              {!objectInspectorOpen && (
+                <div className="rms-line-row">
+                  <span>线路名</span>
+                  <input
+                    type="text"
+                    value={selectedRoute.transitSummary ?? ''}
+                    aria-label="线路名"
+                    onChange={(e) =>
+                      onUpdateRoute(selectedRoute.id, {
+                        transitSummary: e.target.value || undefined,
+                      })
+                    }
+                    placeholder="手动填写线路（如 城巴 260 / 港岛线）"
+                    className="rms-input"
+                  />
+                </div>
+              )}
             </div>
           )}
 

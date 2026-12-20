@@ -11,6 +11,8 @@ import {
   Loader2,
   Crop,
   LayoutTemplate,
+  Layers,
+  MousePointer2,
   Plus,
   ChevronRight,
   X,
@@ -25,8 +27,13 @@ import type {
 } from '../types';
 import { FONT_PRESETS, THEME_PRESETS } from '../presets/mapStyle';
 import type { CropRect } from '../engine/exporter';
+import { EditorInspector, type EditorContextProps } from './EditorInspector';
+
+export type { EditorContextProps } from './EditorInspector';
 
 const GROUPS = [
+  { id: 'layers', title: '图层', Icon: Layers },
+  { id: 'object', title: '对象属性', Icon: MousePointer2 },
   { id: 'hud', title: '画幅与图例', Icon: LayoutTemplate },
   { id: 'style', title: '风格与光效', Icon: Sliders },
   { id: 'typography', title: '排版与底图', Icon: Type },
@@ -39,6 +46,7 @@ interface RightPanelProps {
   zenMode: boolean;
   activeGroup: InspectorGroup | null;
   onChangeGroup: (group: InspectorGroup | null) => void;
+  editor: EditorContextProps;
   styleConfig: StyleConfig;
   cropRect: CropRect;
   customThemes: CustomThemePreset[];
@@ -79,6 +87,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   zenMode,
   activeGroup,
   onChangeGroup,
+  editor,
   styleConfig,
   cropRect,
   customThemes,
@@ -134,6 +143,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
   if (zenMode) return null;
   const group = GROUPS.find(({ id }) => id === activeGroup);
+  const hasSelection = Boolean(
+    (editor.selectedNodeId &&
+      !editor.selectedNodeId.startsWith('link:') &&
+      editor.nodes.some((node) => node.id === editor.selectedNodeId)) ||
+    (editor.selectedRouteId &&
+      !editor.selectedRouteId.startsWith('link:') &&
+      editor.routes.some((route) => route.id === editor.selectedRouteId))
+  );
 
   return (
     <aside aria-label="编辑工具" className="rms-inspector-shell">
@@ -145,6 +162,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               onClick={() => onChangeGroup(null)}><X size={16} aria-hidden="true" /></button>
           </div>
           <div className="rms-panel-scroll">
+            {activeGroup === 'layers' && <EditorInspector mode="layers" editor={editor} />}
+            {activeGroup === 'object' && <EditorInspector mode="object" editor={editor} />}
             {activeGroup === 'hud' && (
               <section className="rms-section">
                 <div className="rms-field">
@@ -999,8 +1018,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       <nav aria-label="工具分组" className="rms-rail">
         {GROUPS.map(({ id, title, Icon }) => {
           const active = id === activeGroup;
+          const disabled = id === 'object' && !hasSelection;
           return (
-            <button key={id} type="button" title={title} aria-label={title} aria-expanded={active}
+            <button key={id} type="button"
+              title={disabled ? '对象属性（需先选中地点或路线）' : title}
+              aria-label={title} aria-expanded={active} disabled={disabled}
               onClick={() => onChangeGroup(active ? null : id)}>
               <Icon size={16} aria-hidden="true" />
             </button>

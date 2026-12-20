@@ -58,13 +58,16 @@ import { TopBar } from './components/TopBar';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MapCanvas } from './components/MapCanvas';
 import { RightPanel, type InspectorGroup } from './components/RightPanel';
+import type { EditorContextProps } from './components/EditorInspector';
 import type { WorkspaceProps, WorkspaceTool } from './Workspace';
 import { CloudBar } from './CloudBar';
 import { useUiTheme } from './theme';
 import { getAuthToken, initialProject, linkSourceId, withLinks, undoGraph } from './cloud';
 import type { PlaceChildren } from './components/placeChildren';
 import {
+  anchorNodeIdOf,
   buildPlaceChildrenByNode,
+  directChildProjects,
   normalizeRestoredViewport,
   type EditorSnapshot,
   type PlaceChildRequest,
@@ -73,6 +76,8 @@ import {
 import { ImportModal } from './components/ImportModal';
 const LEFT_DRAWER_KEY = 'routemap.ed-left-open';
 const RIGHT_DRAWER_KEY = 'routemap.ed-right-tab';
+const OBJECT_GROUP = 'object' as InspectorGroup;
+const INSPECTOR_GROUPS = ['hud', 'style', 'typography', 'export', 'layers', 'object'] as const;
 
 function readEditorPreference(key: string) {
   try {
@@ -90,10 +95,16 @@ function writeEditorPreference(key: string, value: string) {
   }
 }
 
+function parseInspectorGroup(value: string | null | undefined): InspectorGroup | null {
+  if (!value || !(INSPECTOR_GROUPS as readonly string[]).includes(value)) return null;
+  return value as InspectorGroup;
+}
+
 function initialInspectorGroup(): InspectorGroup | null {
   const saved = readEditorPreference(RIGHT_DRAWER_KEY);
-  if (saved === 'hud' || saved === 'style' || saved === 'typography' || saved === 'export') return saved;
   if (saved === 'none') return null;
+  const parsed = parseInspectorGroup(saved);
+  if (parsed) return parsed;
   return window.matchMedia('(min-width: 1280px)').matches ? 'style' : null;
 }
 
@@ -105,10 +116,12 @@ function isCompactViewport() {
 function restoredInspectorGroup(value: string | null | undefined): InspectorGroup | null | undefined {
   if (value === undefined) return undefined;
   if (value === null) return null;
-  if (value === 'hud' || value === 'style' || value === 'typography' || value === 'export') {
-    return value;
-  }
-  return undefined;
+  return parseInspectorGroup(value) ?? undefined;
+}
+
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function uid(prefix: string): string {
@@ -132,6 +145,19 @@ interface HistorySnapshot {
   nodes: MapNode[];
   routes: RouteEdge[];
 }
+
+type SpatialCamera = {
+  center: LngLat;
+  zoom: number;
+  bearing?: number;
+  pitch?: number;
+};
+
+type SpatialTransition = {
+  start: SpatialCamera;
+  target: SpatialCamera;
+  timer?: number;
+};
 
 export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const session = workspace?.session;
@@ -191,6 +217,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   });
   const activeGroupRef = useRef(activeGroup);
   activeGroupRef.current = activeGroup;
+  const objectReturnGroupRef = useRef<InspectorGroup | null>(null);
   const [compact, setCompact] = useState(isCompactViewport);
   const rightToolDirect = !viewer &&
     (requestedTool === 'style' || requestedTool === 'hud' || requestedTool === 'export');
@@ -305,6 +332,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       return;
     }
     if (viewer) return;
+    objectReturnGroupRef.current = null;
     setActiveGroup(requestedTool);
     lastSideRef.current = 'right';
     if (session && compact) {
@@ -313,6 +341,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     }
   }, [requestedTool, toolRequest, viewer, session, compact]);
   function changeInspectorGroup(group: InspectorGroup | null) {
+    objectReturnGroupRef.current = null;
+    activeGroupRef.current = group;
     setActiveGroup(group);
     writeEditorPreference(RIGHT_DRAWER_KEY, group ?? 'none');
     if (session && compact) {
@@ -342,6 +372,11 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const persistedViewportRef = useRef(initial.viewport);
   const viewportTouchedRef = useRef(false);
   const restoredCameraRef = useRef(restoredCamera);
+  const spatialNavRef = useRef(workspace?.spatialNav);
+  spatialNavRef.current = workspace?.spatialNav;
+  const spatialTransitionRef = useRef<SpatialTransition | null>(null);
+  const spatialFrameRef = useRef<number | null>(null);
+  const suppressViewportRef = useRef(false);
   const skipInitialChangeRef = useRef(Boolean(restore));
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
@@ -350,9 +385,48 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const linkLabels = useMemo(() => new Map(
     links?.map(({ id, data }) => [id, data.title || '未命名项目'] as const)
   ), [links]);
+  const anchoredSubtreeIds = useMemo(() => {
+    const excluded = new Set<string>();
+    if (!workspace || !session) return excluded;
+    const byNode = buildPlaceChildrenByNode(
+      workspace.library.projects,
+      session.doc.id,
+      nodes,
+    );
+    const childrenByParent = new Map<string, string[]>();
+    for (const project of workspace.library.projects) {
+      if (!project.parentId) continue;
+      const list = childrenByParent.get(project.parentId);
+      if (list) list.push(project.id);
+      else childrenByParent.set(project.parentId, [project.id]);
+    }
+    const visited = new Set<string>([session.doc.id]);
+    const stack: string[] = [];
+    for (const children of byNode.values()) {
+      for (const child of children) {
+        if (!visited.has(child.id)) stack.push(child.id);
+      }
+    }
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (visited.has(id)) continue;
+      visited.add(id);
+      excluded.add(id);
+      for (const childId of childrenByParent.get(id) ?? []) {
+        if (!visited.has(childId)) stack.push(childId);
+      }
+    }
+    return excluded;
+  }, [workspace, session, nodes]);
+  const fullMapLinks = zenMode || activeGroup === 'export';
+  const visibleLinks = useMemo(() => {
+    if (!links) return [];
+    if (fullMapLinks || anchoredSubtreeIds.size === 0) return links;
+    return links.filter(link => !(link.kind === 'child' && anchoredSubtreeIds.has(link.id)));
+  }, [links, fullMapLinks, anchoredSubtreeIds]);
   const visible = useMemo(
-    () => withLinks({ nodes, routes, title }, links ?? []),
-    [nodes, routes, title, links]
+    () => withLinks({ nodes, routes, title }, visibleLinks),
+    [nodes, routes, title, visibleLinks]
   );
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -373,9 +447,20 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   });
   const selectedRouteIdRef = useRef(selectedRouteId);
   selectedRouteIdRef.current = selectedRouteId;
+  useEffect(() => {
+    if (selectedNodeId || selectedRouteId) return;
+    if (activeGroupRef.current !== OBJECT_GROUP) return;
+    const previous = objectReturnGroupRef.current;
+    if (!previous) return;
+    objectReturnGroupRef.current = null;
+    if (compactRef.current) return;
+    activeGroupRef.current = previous;
+    setActiveGroup(previous);
+  }, [selectedNodeId, selectedRouteId]);
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
   const [focusedDay, setFocusedDay] = useState<number | null>(null);
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
+  const [showOverlays, setShowOverlays] = useState(true);
 
   const [customThemes, setCustomThemes] = useState<CustomThemePreset[]>(() => loadCustomThemes());
   const [customFonts, setCustomFonts] = useState<string[]>([]);
@@ -457,13 +542,21 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       session.doc.id,
       nodes,
     ) as PlaceChildren['byNode'];
-    return {
+    const children = {
       byNode,
       canCreate: canCreatePlaceChild,
       onCreate: createPlaceChild,
       onOpen: openPlaceChild,
+      showOverlays: showOverlays && !fullMapLinks,
     };
-  }, [workspace, session, nodes, canCreatePlaceChild, createPlaceChild, openPlaceChild]);
+    return children as PlaceChildren;
+  }, [workspace, session, nodes, canCreatePlaceChild, createPlaceChild, openPlaceChild, showOverlays, fullMapLinks]);
+
+  const anchoredChildCount = useMemo(() => {
+    if (!workspace || !session) return 0;
+    return directChildProjects(workspace.library.projects, session.doc.id)
+      .filter(project => Boolean(anchorNodeIdOf(project))).length;
+  }, [workspace, session]);
 
   // Load persisted custom fonts from IndexedDB on startup
   useEffect(() => {
@@ -651,21 +744,32 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         center: [viewportRef.current.center[0], viewportRef.current.center[1]],
         zoom: viewportRef.current.zoom,
       };
-      const map = mapRef.current;
-      if (map) {
-        try {
-          const center = map.getCenter();
-          const zoom = map.getZoom();
-          if (Number.isFinite(center.lng) && Number.isFinite(center.lat) && Number.isFinite(zoom)) {
-            snapshotViewport = {
-              center: [center.lng, center.lat],
-              zoom,
-              bearing: typeof map.getBearing === 'function' ? map.getBearing() : undefined,
-              pitch: typeof map.getPitch === 'function' ? map.getPitch() : undefined,
-            };
+      const transition = spatialTransitionRef.current;
+      if (transition) {
+        const target = transition.target;
+        snapshotViewport = {
+          center: [target.center[0], target.center[1]],
+          zoom: target.zoom,
+          bearing: target.bearing,
+          pitch: target.pitch,
+        };
+      } else {
+        const map = mapRef.current;
+        if (map) {
+          try {
+            const center = map.getCenter();
+            const zoom = map.getZoom();
+            if (Number.isFinite(center.lng) && Number.isFinite(center.lat) && Number.isFinite(zoom)) {
+              snapshotViewport = {
+                center: [center.lng, center.lat],
+                zoom,
+                bearing: typeof map.getBearing === 'function' ? map.getBearing() : undefined,
+                pitch: typeof map.getPitch === 'function' ? map.getPitch() : undefined,
+              };
+            }
+          } catch {
+            // Fall back to the last known editor viewport.
           }
-        } catch {
-          // Fall back to the last known editor viewport.
         }
       }
       return {
@@ -683,6 +787,22 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   }, [registerSnapshot]);
 
   const handleViewportChange = useCallback((center: LngLat, zoom: number) => {
+    if (suppressViewportRef.current) return;
+    const transition = spatialTransitionRef.current;
+    if (transition) {
+      const matches = (target: SpatialCamera) =>
+        Math.abs(center[0] - target.center[0]) < 1e-5 &&
+        Math.abs(center[1] - target.center[1]) < 1e-5 &&
+        Math.abs(zoom - target.zoom) < 1e-4;
+      if (matches(transition.target)) {
+        if (transition.timer) window.clearTimeout(transition.timer);
+        spatialTransitionRef.current = null;
+        return;
+      }
+      if (matches(transition.start)) return;
+      if (transition.timer) window.clearTimeout(transition.timer);
+      spatialTransitionRef.current = null;
+    }
     const current = viewportRef.current;
     if (
       Math.abs(center[0] - current.center[0]) < 1e-5 &&
@@ -696,19 +816,118 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   const handleMapReady = useCallback((m: maplibregl.Map | null) => {
     mapRef.current = m;
-    if (!m) return;
-    const camera = restoredCameraRef.current;
-    if (!camera || typeof m.jumpTo !== 'function') return;
-    try {
-      m.jumpTo({
-        center: [camera.center[0], camera.center[1]],
-        zoom: camera.zoom,
-        bearing: camera.bearing ?? 0,
-        pitch: camera.pitch ?? 0,
-      });
-    } catch {
-      // Best effort: keep the initial map view if the camera cannot be restored.
+    if (!m) {
+      if (spatialFrameRef.current !== null) {
+        window.cancelAnimationFrame(spatialFrameRef.current);
+        spatialFrameRef.current = null;
+      }
+      const transition = spatialTransitionRef.current;
+      if (transition?.timer) window.clearTimeout(transition.timer);
+      spatialTransitionRef.current = null;
+      return;
     }
+    const camera = restoredCameraRef.current;
+    const spatial = spatialNavRef.current;
+    if (!spatial || prefersReducedMotion() || typeof m.jumpTo !== 'function' ||
+      typeof m.easeTo !== 'function') {
+      if (!camera || typeof m.jumpTo !== 'function') return;
+      try {
+        m.jumpTo({
+          center: [camera.center[0], camera.center[1]],
+          zoom: camera.zoom,
+          bearing: camera.bearing ?? 0,
+          pitch: camera.pitch ?? 0,
+        });
+      } catch {
+        // Best effort: keep the initial map view if the camera cannot be restored.
+      }
+      return;
+    }
+    const target: SpatialCamera = camera
+      ? {
+          center: [camera.center[0], camera.center[1]],
+          zoom: camera.zoom,
+          bearing: camera.bearing ?? 0,
+          pitch: camera.pitch ?? 0,
+        }
+      : {
+          center: [initialMapViewport.center[0], initialMapViewport.center[1]],
+          zoom: initialMapViewport.zoom,
+          bearing: 0,
+          pitch: 0,
+        };
+    const maxZoom = typeof m.getMaxZoom === 'function' ? m.getMaxZoom() : 22;
+    const minZoom = typeof m.getMinZoom === 'function' ? m.getMinZoom() : 0;
+    const offset = spatial === 'return' ? 0.36 : -0.36;
+    const startZoom = Math.min(maxZoom, Math.max(minZoom, target.zoom + offset));
+    if (Math.abs(startZoom - target.zoom) < 0.02) {
+      try {
+        m.jumpTo({
+          center: target.center,
+          zoom: target.zoom,
+          bearing: target.bearing ?? 0,
+          pitch: target.pitch ?? 0,
+        });
+      } catch {
+        // Keep the initial map view if the target camera is unavailable.
+      }
+      return;
+    }
+    const start: SpatialCamera = { ...target, zoom: startZoom };
+    if (spatialFrameRef.current !== null) window.cancelAnimationFrame(spatialFrameRef.current);
+    spatialFrameRef.current = window.requestAnimationFrame(() => {
+      spatialFrameRef.current = null;
+      if (mapRef.current !== m) return;
+      try {
+        if (typeof m.stop === 'function') m.stop();
+      } catch {
+        // Ignore stopping an already idle map.
+      }
+      const transition: SpatialTransition = { start, target };
+      spatialTransitionRef.current = transition;
+      try {
+        m.jumpTo({
+          center: start.center,
+          zoom: start.zoom,
+          bearing: start.bearing ?? 0,
+          pitch: start.pitch ?? 0,
+        });
+        m.easeTo({
+          center: target.center,
+          zoom: target.zoom,
+          bearing: target.bearing ?? 0,
+          pitch: target.pitch ?? 0,
+          duration: 360,
+          easing: (t: number) => t * (2 - t),
+        });
+      } catch {
+        spatialTransitionRef.current = null;
+        try {
+          m.jumpTo({
+            center: target.center,
+            zoom: target.zoom,
+            bearing: target.bearing ?? 0,
+            pitch: target.pitch ?? 0,
+          });
+        } catch {
+          // Keep the initial map view if the transition cannot run.
+        }
+        return;
+      }
+      transition.timer = window.setTimeout(() => {
+        if (spatialTransitionRef.current === transition) spatialTransitionRef.current = null;
+      }, 700);
+    });
+  }, [initialMapViewport]);
+
+  useEffect(() => () => {
+    if (spatialFrameRef.current !== null) {
+      window.cancelAnimationFrame(spatialFrameRef.current);
+      spatialFrameRef.current = null;
+    }
+    const transition = spatialTransitionRef.current;
+    if (transition?.timer) window.clearTimeout(transition.timer);
+    spatialTransitionRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -1679,12 +1898,16 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   }, [session, pushUndo, showToast, viewer]);
 
   const handleSaveJson = useCallback(() => {
+    const exportGraph = withLinks(
+      { nodes: nodesRef.current, routes: routesRef.current, title },
+      session?.doc.links ?? [],
+    );
     const compact = serializeProjectCompact({
       version: 2,
       title,
       viewport,
-      nodes: visible.nodes,
-      routes: visible.routes,
+      nodes: exportGraph.nodes,
+      routes: exportGraph.routes,
       style: { ...styleConfig, mapboxToken: '' },
     });
     const blob = new Blob([JSON.stringify(compact, null, 2)], { type: 'application/json' });
@@ -1697,7 +1920,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     setIsDirty(false);
     if (!session) clearRecoveryDraft();
     showToast('压缩工程文件已保存 (.json)');
-  }, [visible, showToast, styleConfig, title, viewport, session]);
+  }, [session, showToast, styleConfig, title, viewport]);
 
   // Unified Import Modal callbacks
   const handleOpenProjectFile = useCallback(
@@ -2046,6 +2269,138 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     [showToast, toolMode, workspace]
   );
 
+  const revealObjectForSelection = useCallback(() => {
+    if (viewer || zenModeRef.current || compactRef.current) return;
+    if (toolMode !== 'select') return;
+    const current = activeGroupRef.current;
+    if (!current || current === OBJECT_GROUP || current === 'export') return;
+    objectReturnGroupRef.current = current;
+    activeGroupRef.current = OBJECT_GROUP;
+    setActiveGroup(OBJECT_GROUP);
+    lastSideRef.current = 'right';
+  }, [toolMode, viewer]);
+
+  const selectNodeForMap = useCallback((id: string | null) => {
+    selectNode(id);
+    if (id && !id.startsWith('link:')) {
+      setSelectedRouteId(null);
+      revealObjectForSelection();
+    }
+  }, [selectNode, revealObjectForSelection]);
+
+  const selectRouteForMap = useCallback((id: string | null) => {
+    selectRoute(id);
+    if (id && !id.startsWith('link:')) {
+      setSelectedNodeId(null);
+      revealObjectForSelection();
+    }
+  }, [selectRoute, revealObjectForSelection]);
+
+  const handleLocateEditor = useCallback((id: string, kind: 'node' | 'route') => {
+    const map = mapRef.current;
+    if (!map) return;
+    const pausedSpatial = Boolean(spatialTransitionRef.current);
+    if (pausedSpatial) {
+      if (spatialFrameRef.current !== null) {
+        window.cancelAnimationFrame(spatialFrameRef.current);
+        spatialFrameRef.current = null;
+      }
+      const transition = spatialTransitionRef.current;
+      if (transition?.timer) window.clearTimeout(transition.timer);
+      spatialTransitionRef.current = null;
+      suppressViewportRef.current = true;
+      window.setTimeout(() => { suppressViewportRef.current = false; }, 0);
+    }
+    const reduced = prefersReducedMotion();
+    const commitReducedViewport = () => {
+      if (!pausedSpatial) return;
+      window.requestAnimationFrame(() => {
+        suppressViewportRef.current = false;
+        try {
+          const center = map.getCenter();
+          const zoom = map.getZoom();
+          if (Number.isFinite(center.lng) && Number.isFinite(center.lat) && Number.isFinite(zoom)) {
+            handleViewportChange([center.lng, center.lat], zoom);
+          }
+        } catch {
+          // Keep the current viewport if the map cannot report its camera.
+        }
+      });
+    };
+    const locatePoint = (center: LngLat) => {
+      const zoom = Math.max(map.getZoom(), 11.5);
+      if (reduced) {
+        try { map.jumpTo({ center, zoom }); } catch { /* Best effort. */ }
+        commitReducedViewport();
+      } else {
+        try { map.easeTo({ center, zoom, duration: 360 }); } catch { /* Best effort. */ }
+      }
+    };
+    if (kind === 'node') {
+      const node = nodesRef.current.find(n => n.id === id && !n.id.startsWith('link:'));
+      if (!node) return;
+      locatePoint([node.lng, node.lat]);
+      return;
+    }
+    const route = routesRef.current.find(r => r.id === id && !r.id.startsWith('link:'));
+    if (!route) return;
+    const coords: LngLat[] = [];
+    if (route.rawCoords.length >= 2) {
+      coords.push(...route.rawCoords);
+    } else {
+      const from = nodesRef.current.find(n => n.id === route.fromId);
+      const to = nodesRef.current.find(n => n.id === route.toId);
+      if (from) coords.push([from.lng, from.lat]);
+      coords.push(...route.viaPoints);
+      if (to) coords.push([to.lng, to.lat]);
+    }
+    if (coords.length === 0) return;
+    if (coords.length === 1) {
+      locatePoint(coords[0]);
+      return;
+    }
+    const bounds = new maplibregl.LngLatBounds();
+    for (const point of coords) bounds.extend(point);
+    if (reduced) {
+      try { map.fitBounds(bounds, { padding: 56, duration: 0 }); } catch { /* Best effort. */ }
+      commitReducedViewport();
+    } else {
+      try { map.fitBounds(bounds, { padding: 56, duration: 380 }); } catch { /* Best effort. */ }
+    }
+  }, [handleViewportChange]);
+
+  const handleShowOverlays = useCallback((value: boolean) => {
+    setShowOverlays(value);
+  }, []);
+
+  const editorContext = useMemo<EditorContextProps>(() => ({
+    nodes,
+    routes,
+    selectedNodeId,
+    selectedRouteId,
+    onSelectNode: selectNodeForMap,
+    onSelectRoute: selectRouteForMap,
+    onUpdateNode: handleUpdateNode,
+    onUpdateRoute: handleUpdateRoute,
+    onLocate: handleLocateEditor,
+    showOverlays,
+    onShowOverlays: handleShowOverlays,
+    childCount: anchoredChildCount,
+  }), [
+    nodes,
+    routes,
+    selectedNodeId,
+    selectedRouteId,
+    selectNodeForMap,
+    selectRouteForMap,
+    handleUpdateNode,
+    handleUpdateRoute,
+    handleLocateEditor,
+    showOverlays,
+    handleShowOverlays,
+    anchoredChildCount,
+  ]);
+
   const handleChangeStyle = useCallback((patch: Partial<StyleConfig>) => {
     setStyleConfig((prev) => ({ ...prev, ...patch }));
     setIsDirty(true);
@@ -2116,6 +2471,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       <div className="relative flex-1 flex min-h-0 overflow-hidden">
         <div className={leftVisible && !zenMode ? 'absolute inset-y-0 left-0 z-30 md:static md:shrink-0' : 'hidden'}>
           <LeftSidebar
+            objectInspectorOpen={rightVisible && activeGroup === 'object'}
             linkLabels={linkLabels}
             placeChildren={placeChildren}
             viewer={viewer}
@@ -2191,8 +2547,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             selectedRouteId={selectedRouteId}
             connectFromId={connectFromId}
             highlightDay={hoveredDay ?? focusedDay}
-            onSelectNode={selectNode}
-            onSelectRoute={selectRoute}
+            onSelectNode={selectNodeForMap}
+            onSelectRoute={selectRouteForMap}
             onMapClickAddNode={handleMapClickAddNode}
             onAddNodeFromSearch={handleAddNodeFromSearch}
             onToggleReferenceLabels={() =>
@@ -2231,6 +2587,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
         {!viewer && (
           <RightPanel
+            editor={editorContext}
             zenMode={zenMode}
             activeGroup={rightVisible ? activeGroup : null}
             onChangeGroup={changeInspectorGroup}

@@ -34,6 +34,7 @@ export type WorkspaceProps = {
   restore?: EditorSnapshot;
   registerSnapshot?: (capture: (() => EditorSnapshot) | null) => void;
   quietEnter?: boolean;
+  spatialNav?: 'enter' | 'return';
 };
 
 export type WorkspaceTool = 'route' | 'style' | 'hud' | 'export';
@@ -58,6 +59,7 @@ export default function Workspace() {
   const [backTitle, setBackTitle] = useState<string>();
   const [restore, setRestore] = useState<EditorSnapshot>();
   const [quietEnter, setQuietEnter] = useState(false);
+  const [spatialNav, setSpatialNav] = useState<'enter' | 'return'>();
   const snapshotRef = useRef<(() => EditorSnapshot) | null>(null);
   const historyRef = useRef<HistoryEntry[]>([]);
   const openRef = useRef<(id?: string, fromBack?: boolean, tool?: WorkspaceTool) => Promise<void>>();
@@ -87,6 +89,7 @@ export default function Workspace() {
     setToolRequest(undefined);
     setRestore(undefined);
     setQuietEnter(false);
+    setSpatialNav(undefined);
     historyRef.current = [];
     setBackTitle(undefined);
   }, []);
@@ -194,6 +197,10 @@ export default function Workspace() {
         const fromSnapshot = current ? snapshotRef.current?.() : undefined;
         let restoredSnapshot: EditorSnapshot | undefined;
         let nextQuietEnter = false;
+        let nextSpatialNav: 'enter' | 'return' | undefined;
+        const reducedMotion = typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (fromBack) {
           const top = historyRef.current.at(-1);
           if (top?.id === id) {
@@ -216,18 +223,23 @@ export default function Workspace() {
               library.projects.find(project => project.id === fromId)?.title || '来源项目';
             historyRef.current.push({ id: fromId, title, snapshot: fromSnapshot });
             if (historyRef.current.length > 50) historyRef.current.shift();
-            const reducedMotion = typeof window !== 'undefined' &&
-              typeof window.matchMedia === 'function' &&
-              window.matchMedia('(prefers-reduced-motion: reduce)').matches;
             if (!reducedMotion && anchorNodeIdOf(doc) && doc.parentId === fromId) {
               nextQuietEnter = true;
             }
           }
+          if (!reducedMotion && anchorNodeIdOf(doc) && doc.parentId === fromId) {
+            nextSpatialNav = 'enter';
+          }
+        }
+        if (!reducedMotion && current && anchorNodeIdOf(current.doc) &&
+          current.doc.parentId === id) {
+          nextSpatialNav = 'return';
         }
         active.current?.dispose();
         active.current = editor;
         setRestore(restoredSnapshot);
         setQuietEnter(nextQuietEnter);
+        setSpatialNav(nextSpatialNav);
         setSession(editor);
         if (tool) setToolRequest({ id, tool, nonce: ++toolNonce.current });
         setBackTitle(historyRef.current.at(-1)?.title);
@@ -317,7 +329,7 @@ export default function Workspace() {
   if (session) return <>
     <App key={session.doc.id} workspace={{
       session, library, online, open, refreshList, backTitle, goBack, toolRequest,
-      liveTick, ensureSaved, restore, registerSnapshot, quietEnter,
+      liveTick, ensureSaved, restore, registerSnapshot, quietEnter, spatialNav,
     }} />
     {error && <button type="button" role="alert"
       className="fixed inset-x-[5%] bottom-[5%] z-[100] rounded-md border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 text-[var(--ui-danger)]"

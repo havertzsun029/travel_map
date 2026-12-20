@@ -1,0 +1,92 @@
+/* Compact desktop ancestor trail for the existing top bar. */
+
+.studio-editor .rms-topbar .spatial-breadcrumb {
+  display: none;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: min(34vw, 420px);
+  height: 32px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+@media (min-width: 768px) {
+  .studio-editor .rms-topbar .spatial-breadcrumb {
+    display: inline-flex;
+  }
+
+  .studio-editor .rms-topbar > div:first-child:has(> .spatial-breadcrumb) > .spatial-breadcrumb {
+    order: 0;
+  }
+
+  .studio-editor .rms-topbar > div:first-child:has(> .spatial-breadcrumb) > .rms-title-input {
+    order: 1;
+  }
+
+  .studio-editor .rms-topbar > div:first-child:has(> .spatial-breadcrumb) > .rms-cloud-status {
+    order: 2;
+  }
+}
+
+.studio-editor .rms-topbar .spatial-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.studio-editor .rms-topbar .spatial-crumb-sep {
+  flex: 0 0 auto;
+  color: var(--ui-text-subtle);
+}
+
+.studio-editor .rms-topbar .spatial-crumb-tail {
+  margin-left: 1px;
+}
+
+.studio-editor .rms-topbar .spatial-crumb-btn {
+  display: inline-block;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 132px;
+  height: 28px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 28px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.studio-editor .rms-topbar .spatial-crumb-btn:hover:not(:disabled) {
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+}
+
+.studio-editor .rms-topbar .spatial-crumb-btn:focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 1px;
+}
+
+.studio-editor .rms-topbar .spatial-crumb-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-editor .rms-topbar .spatial-crumb-btn {
+    transition: none;
+  }
+}

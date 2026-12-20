@@ -1,4 +1,4 @@
-import type { Summary } from '../cloud';
+import type { ProjectPreview, Summary } from '../cloud';
 import type { LngLat, MapNode } from '../types';
 import { byRecent, titleOf } from './projectTree';
 
@@ -41,15 +41,15 @@ export function buildPlaceChildrenByNode(
   projects: readonly Summary[],
   parentId: string,
   nodes: readonly MapNode[],
-): Map<string, Array<{ id: string; title: string }>> {
+): Map<string, Array<{ id: string; title: string; preview?: ProjectPreview }>> {
   const nodeIds = new Set(
     nodes.filter(node => !node.id.startsWith('link:')).map(node => node.id),
   );
-  const byNode = new Map<string, Array<{ id: string; title: string }>>();
+  const byNode = new Map<string, Array<{ id: string; title: string; preview?: ProjectPreview }>>();
   for (const child of directChildProjects(projects, parentId)) {
     const anchorId = anchorNodeIdOf(child);
     if (!anchorId || !nodeIds.has(anchorId)) continue;
-    const item = { id: child.id, title: titleOf(child) };
+    const item = { id: child.id, title: titleOf(child), preview: child.preview };
     const list = byNode.get(anchorId);
     if (list) list.push(item);
     else byNode.set(anchorId, [item]);

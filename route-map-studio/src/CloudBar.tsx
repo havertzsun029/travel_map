@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Database, Layers, Loader2, Users } from 'lucide-react';
-import { api, cacheTiles, tileStatus, type Role, type TileCacheStatus } from './cloud';
+import { api, cacheTiles, tileStatus, type Role, type Summary, type TileCacheStatus } from './cloud';
 import { createBlankProject } from './presets/samples';
 import type { LngLat, MapNode, ProjectData } from './types';
 import type { WorkspaceProps } from './Workspace';
 import { ProjectNav } from './components/ProjectNav';
-import { titleOf } from './components/projectTree';
+import { ancestorIds, titleOf } from './components/projectTree';
 import type { PlaceChildRequest } from './components/placeFlow';
+import { SpatialBreadcrumb } from './components/SpatialTrail';
 import {
   AddReferenceDialog, AddToTripDialog, LegacyLinksDialog, LegacyShareDialog, MembersDialog, NewChildDialog,
 } from './components/ProjectDialogs';
@@ -341,10 +342,20 @@ export function CloudBar({
 
   const saveFailed = session.status === '保存失败';
   const conflict = session.status === '版本冲突';
+  const ancestorCrumbs = useMemo(() => {
+    const byId = new Map(library.projects.map(project => [project.id, project] as const));
+    const currentSummary = byId.get(doc.id);
+    const parentId = doc.parentId ?? currentSummary?.parentId ?? null;
+    return ancestorIds(doc.id, byId, parentId)
+      .map(id => byId.get(id))
+      .filter((item): item is Summary => Boolean(item))
+      .map(item => ({ id: item.id, title: titleOf(item) }));
+  }, [library.projects, doc.id, doc.parentId]);
   const accessBadge = doc.shared
     ? (doc.role === 'viewer' ? '只读' : '共享')
     : doc.role === 'owner' ? (doc.collaborative ? '协作' : null) : labels[doc.role];
-  const status = (
+  const status = <>
+    <SpatialBreadcrumb ancestors={ancestorCrumbs} busy={busy} onOpen={id => { void openProject(id); }} />
     <div className="rms-cloud-status">
       {accessBadge && (
         <span className="rms-cloud-badge sr-only sm:not-sr-only"
@@ -366,7 +377,7 @@ export function CloudBar({
         <button className="studio-button" onClick={() => session.flush()}>{saveFailed ? '重试' : '保存'}</button>
       )}
     </div>
-  );
+  </>;
 
   const syncing = cachingTiles || Boolean(tiles?.syncing);
   const tileLabel = syncing
