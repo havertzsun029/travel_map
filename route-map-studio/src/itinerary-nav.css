@@ -1,0 +1,366 @@
+/* RouteMap Studio v2.11 left itinerary navigation.
+   Scoped to the left rail; uses existing --ui-* light/dark tokens. */
+
+.studio-editor .rms-leftbar.rms-itinerary-nav {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* One-line trip summary */
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-trip-summary {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-trip-stats {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-trip-stat {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: baseline;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-trip-stat + .rms-trip-stat {
+  padding-left: 8px;
+  border-left: 1px solid var(--ui-border);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-trip-stat dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Collapsible day filter (collapsed by default) */
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-filter {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-filter-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-filter-toggle:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-3);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-filter-toggle[aria-expanded='true'] {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-2);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-filter-toggle > svg {
+  flex: 0 0 auto;
+  color: var(--ui-text-muted);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-filter-label {
+  flex: 0 0 auto;
+  color: var(--ui-text);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-filter-current {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--ui-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-filter-chevron {
+  transition: transform 140ms ease;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav
+  .rms-day-filter-toggle[aria-expanded='true']
+  .rms-day-filter-chevron {
+  transform: rotate(180deg);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: none;
+  margin-top: 0;
+  overflow: visible;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-chip {
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-chip:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-2);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-chip.is-active {
+  border-color: var(--ui-primary);
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+  font-weight: 600;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-chip-all {
+  color: var(--ui-primary);
+  font-weight: 500;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-label,
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-distance {
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* Tabs */
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-tabs {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-tabs > button {
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-tabs > button > svg {
+  flex: 0 0 auto;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-tabs > button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Selected-object shortcuts: view schedule / open right inspector */
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-context-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-context-btn {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-context-btn:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-3);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-context-btn > svg {
+  flex: 0 0 auto;
+  color: var(--ui-primary);
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-context-btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-context-btn.is-primary {
+  border-color: var(--ui-primary);
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+  font-weight: 600;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-context-btn.is-primary:hover {
+  border-color: var(--ui-primary);
+  background: var(--ui-accent-soft);
+}
+
+/* Single scroll container for navigation lists */
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-leftbar-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 12px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/* Compact icon toolbar keeps action labels for assistive tech/tooltips */
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 0 4px;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-nav-tool {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-nav-tool:hover {
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+}
+
+/* Long CJK/Latin names stay inside the rail with ellipsis */
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-list,
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-list-row,
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-row-main,
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-row-text {
+  min-width: 0;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-row-text {
+  overflow: hidden;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-row-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-row-meta {
+  min-width: 0;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-row-meta .rms-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-header {
+  padding: 10px 8px 4px;
+  color: var(--ui-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+@media (max-width: 480px) {
+  .studio-editor .rms-leftbar.rms-itinerary-nav .rms-tabs > button {
+    gap: 4px;
+    padding: 0 4px;
+  }
+}
+
+@media (max-width: 380px) {
+  .studio-editor .rms-leftbar.rms-itinerary-nav .rms-trip-summary {
+    padding: 10px 12px;
+  }
+
+  .studio-editor .rms-leftbar.rms-itinerary-nav .rms-context-actions {
+    padding: 8px 12px;
+  }
+
+  .studio-editor .rms-leftbar.rms-itinerary-nav .rms-leftbar-body {
+    padding: 8px 10px 14px;
+  }
+
+  .studio-editor .rms-leftbar.rms-itinerary-nav .rms-day-chip {
+    padding: 0 6px;
+  }
+}

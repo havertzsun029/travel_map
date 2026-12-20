@@ -461,6 +461,417 @@
   line-height: 18px;
 }
 
+.studio-editor .ei-head-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.studio-editor .ei-action-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio-editor .ei-action-btn {
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.studio-editor .ei-details {
+  min-width: 0;
+  border-top: 1px solid var(--ui-border);
+}
+
+.studio-editor .ei-details-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 2px;
+  color: var(--ui-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.studio-editor .ei-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.studio-editor .ei-details-summary:hover {
+  color: var(--ui-primary);
+}
+
+.studio-editor .ei-details-chevron {
+  flex: 0 0 auto;
+  color: var(--ui-text-muted);
+  transition: transform 0.15s ease;
+}
+
+.studio-editor .ei-details[open] .ei-details-chevron {
+  transform: rotate(90deg);
+}
+
+.studio-editor .ei-details-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 4px 0 2px;
+}
+
+.studio-editor .ei-coord-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio-editor .ei-coord-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.studio-editor .ei-coord-field:focus-within {
+  border-color: var(--ui-primary);
+}
+
+.studio-editor .ei-coord-field > span {
+  flex: 0 0 auto;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.studio-editor .ei-coord-field > input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 18px;
+  outline: none;
+}
+
+.studio-editor .ei-direction-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+
+.studio-editor .ei-direction-btn {
+  min-height: 32px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.studio-editor .ei-via-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ui-text);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.studio-editor .ei-via-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.studio-editor .ei-transit {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.studio-editor .ei-transit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio-editor .ei-transit-title {
+  color: var(--ui-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.studio-editor .ei-transit-prefs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.studio-editor .ei-transit-pref {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.studio-editor .ei-transit-pref:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-2);
+}
+
+.studio-editor .ei-transit-pref[aria-pressed='true'],
+.studio-editor .ei-transit-pref.is-active {
+  border-color: var(--ui-primary);
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+  font-weight: 600;
+}
+
+.studio-editor .ei-transit-pref:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.studio-editor .ei-transit-note {
+  margin: 0;
+  color: var(--ui-text);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.studio-editor .ei-transit-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  color: var(--ui-text);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.studio-editor .ei-spin {
+  animation: ei-spin 1s linear infinite;
+}
+
+@keyframes ei-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.studio-editor .ei-transit-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+.studio-editor .ei-transit-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font-family: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.studio-editor .ei-transit-card:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-2);
+}
+
+.studio-editor .ei-transit-card.is-applied {
+  border-color: var(--ui-primary);
+  background: var(--ui-accent-soft);
+}
+
+.studio-editor .ei-transit-card.is-pending {
+  border-color: var(--ui-primary);
+  background: var(--ui-accent-soft);
+  box-shadow: 0 0 0 1px var(--ui-primary);
+}
+
+.studio-editor .ei-transit-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.studio-editor .ei-transit-card-time {
+  color: var(--ui-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-editor .ei-transit-card-transfer {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.studio-editor .ei-transit-card.is-applied .ei-transit-card-transfer,
+.studio-editor .ei-transit-card.is-pending .ei-transit-card-transfer {
+  background: var(--ui-surface);
+}
+
+.studio-editor .ei-transit-card-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  color: var(--ui-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.studio-editor .ei-transit-card-route {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio-editor .ei-transit-card-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ui-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
+
+.studio-editor .ei-transit-card-distance {
+  flex: 0 0 auto;
+  padding-top: 1px;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-editor .ei-transit-card-modes {
+  min-width: 0;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.studio-editor .ei-transit-apply {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 8px;
+  background: var(--ui-surface-2);
+}
+
+.studio-editor .ei-transit-apply-summary {
+  min-width: 0;
+  color: var(--ui-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.studio-editor .ei-transit-apply-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.studio-editor .ei-transit-apply-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.studio-editor .ei-transit-fetch-btn {
+  width: 100%;
+  min-height: 34px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
 .studio-editor .rms-rail > button:disabled {
   opacity: 0.35;
   cursor: not-allowed;
@@ -475,5 +886,13 @@
   .studio-editor .ei-overlay-row {
     padding-left: 2px;
     padding-right: 2px;
+  }
+
+  .studio-editor .ei-action-row {
+    gap: 6px;
+  }
+
+  .studio-editor .ei-transit-card {
+    padding: 9px 10px;
   }
 }

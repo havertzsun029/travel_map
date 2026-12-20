@@ -1297,10 +1297,20 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       pushUndo();
       setNodes((prev) => prev.filter((n) => n.id !== id));
       setRoutes((prev) => prev.filter((r) => r.fromId !== id && r.toId !== id));
-      if (selectedNodeId === id) setSelectedNodeId(null);
-      if (connectFromId === id) setConnectFromId(null);
+      if (selectedNodeIdRef.current === id) setSelectedNodeId(null);
+      setConnectFromId((prev) => (prev === id ? null : prev));
     },
-    [pushUndo, selectedNodeId, connectFromId, viewer]
+    [pushUndo, viewer]
+  );
+
+  const handleStartConnectFrom = useCallback(
+    (nodeId: string) => {
+      if (viewer) return;
+      setToolMode('connect');
+      setConnectFromId(nodeId);
+      showToast('请点击另一个站点以完成连线');
+    },
+    [viewer, showToast]
   );
 
   const handleUpdateNodePos = useCallback(
@@ -1564,16 +1574,43 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         [to.lng, to.lat],
       ];
 
-      // Browse candidates without overwriting current geometry yet
+      // Browse candidates only: never mutate the selected line or geometry.
       setRoutes((prev) =>
         prev.map((r) =>
           r.id === edgeId
-            ? { ...r, transitPreference: preference, loading: true, error: undefined }
+            ? { ...r, loading: true, error: undefined }
             : r
         )
       );
 
-      const options = await fetchTransitCandidateOptions(waypoints, preference);
+      let options: TransitOption[] = [];
+      try {
+        options = await fetchTransitCandidateOptions(waypoints, preference);
+      } catch (error) {
+        const current = routesRef.current.find((r) => r.id === edgeId);
+        if (
+          !current ||
+          requests.current.get(edgeId) !== request ||
+          current.mode !== 'transit'
+        ) {
+          return;
+        }
+        setRoutes((prev) =>
+          prev.map((r) =>
+            r.id === edgeId
+              ? {
+                  ...r,
+                  loading: false,
+                  error:
+                    error instanceof Error && error.message
+                      ? error.message
+                      : '获取公共交通候选方案失败',
+                }
+              : r
+          )
+        );
+        return;
+      }
 
       const current = routesRef.current.find((r) => r.id === edgeId);
       const start = nodesRef.current.find((n) => n.id === current?.fromId);
@@ -1591,15 +1628,18 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         return;
       }
 
+      const browsedOptions = options.map((option) => ({
+        ...option,
+        browsePreference: preference,
+      }));
+
       setRoutes((prev) =>
         prev.map((r) => {
           if (r.id !== edgeId) return r;
-          const matched = options.find((o) => o.summary === r.transitSummary);
           return {
             ...r,
             loading: false,
-            transitOptions: options,
-            selectedTransitOptionId: matched?.id ?? r.selectedTransitOptionId,
+            transitOptions: browsedOptions,
           };
         })
       );
@@ -1621,6 +1661,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
                 distanceKm: option.distanceKm,
                 transitSummary: option.summary,
                 selectedTransitOptionId: option.id,
+                transitPreference:
+                  (option as TransitOption & { browsePreference?: TransitPreference })
+                    .browsePreference ?? r.transitPreference,
                 error: undefined,
               }
             : r
@@ -1673,9 +1716,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       if (id.startsWith('link:')) return;
       pushUndo();
       setRoutes((prev) => prev.filter((r) => r.id !== id));
-      if (selectedRouteId === id) setSelectedRouteId(null);
+      if (selectedRouteIdRef.current === id) setSelectedRouteId(null);
     },
-    [pushUndo, selectedRouteId, viewer]
+    [pushUndo, viewer]
   );
 
   const handleInsertViaPoint = useCallback(
@@ -2269,11 +2312,25 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     [showToast, toolMode, workspace]
   );
 
+  const hasLocalSelection = useMemo(() => {
+    const localNode = Boolean(
+      selectedNodeId &&
+      !selectedNodeId.startsWith('link:') &&
+      visible.nodes.some((node) => node.id === selectedNodeId && !node.id.startsWith('link:'))
+    );
+    const localRoute = Boolean(
+      selectedRouteId &&
+      !selectedRouteId.startsWith('link:') &&
+      visible.routes.some((route) => route.id === selectedRouteId && !route.id.startsWith('link:'))
+    );
+    return localNode || localRoute;
+  }, [selectedNodeId, selectedRouteId, visible.nodes, visible.routes]);
+
   const revealObjectForSelection = useCallback(() => {
     if (viewer || zenModeRef.current || compactRef.current) return;
     if (toolMode !== 'select') return;
     const current = activeGroupRef.current;
-    if (!current || current === OBJECT_GROUP || current === 'export') return;
+    if (current === OBJECT_GROUP || current === 'export') return;
     objectReturnGroupRef.current = current;
     activeGroupRef.current = OBJECT_GROUP;
     setActiveGroup(OBJECT_GROUP);
@@ -2295,6 +2352,39 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       revealObjectForSelection();
     }
   }, [selectRoute, revealObjectForSelection]);
+
+  const handleInspectSelected = useCallback(() => {
+    if (viewer || zenModeRef.current) return;
+    const nodeId = selectedNodeIdRef.current;
+    const routeId = selectedRouteIdRef.current;
+    const hasLocal = Boolean(
+      (nodeId &&
+        !nodeId.startsWith('link:') &&
+        nodesRef.current.some((node) => node.id === nodeId && !node.id.startsWith('link:'))) ||
+      (routeId &&
+        !routeId.startsWith('link:') &&
+        routesRef.current.some((route) => route.id === routeId && !route.id.startsWith('link:')))
+    );
+    if (!hasLocal) return;
+    const current = activeGroupRef.current;
+    if (current !== OBJECT_GROUP) {
+      objectReturnGroupRef.current =
+        current && current !== 'export' ? current : null;
+      activeGroupRef.current = OBJECT_GROUP;
+      setActiveGroup(OBJECT_GROUP);
+    }
+    writeEditorPreference(RIGHT_DRAWER_KEY, OBJECT_GROUP);
+    lastSideRef.current = 'right';
+    if (compactRef.current) {
+      compactPanelRef.current = 'right';
+      setCompactPanel('right');
+      leftVisibleRef.current = false;
+      if (!session) {
+        leftOpenRef.current = false;
+        setLeftOpen(false);
+      }
+    }
+  }, [session, viewer]);
 
   const handleLocateEditor = useCallback((id: string, kind: 'node' | 'route') => {
     const map = mapRef.current;
@@ -2373,6 +2463,29 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     setShowOverlays(value);
   }, []);
 
+  const sidebarActions = useMemo<EditorContextProps['actions']>(
+    () => ({
+      onCommitNodeCoords: rehydrateAffectedEdges,
+      onDeleteNode: handleDeleteNode,
+      onStartConnectFrom: handleStartConnectFrom,
+      onReverseRoute: handleReverseRoute,
+      onDeleteRoute: handleDeleteRoute,
+      onFetchTransitOptions: handleFetchTransitOptions,
+      onSelectTransitOption: handleSelectTransitOption,
+      globalSmoothness: styleConfig.smoothness,
+    }),
+    [
+      rehydrateAffectedEdges,
+      handleDeleteNode,
+      handleStartConnectFrom,
+      handleReverseRoute,
+      handleDeleteRoute,
+      handleFetchTransitOptions,
+      handleSelectTransitOption,
+      styleConfig.smoothness,
+    ]
+  );
+
   const editorContext = useMemo<EditorContextProps>(() => ({
     nodes,
     routes,
@@ -2386,6 +2499,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     showOverlays,
     onShowOverlays: handleShowOverlays,
     childCount: anchoredChildCount,
+    actions: sidebarActions,
   }), [
     nodes,
     routes,
@@ -2399,7 +2513,11 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     showOverlays,
     handleShowOverlays,
     anchoredChildCount,
+    sidebarActions,
   ]);
+
+  const objectInspectorOpen = rightVisible && activeGroup === OBJECT_GROUP;
+  const inspectShortcut = !viewer && !zenMode && hasLocalSelection && !objectInspectorOpen;
 
   const handleChangeStyle = useCallback((patch: Partial<StyleConfig>) => {
     setStyleConfig((prev) => ({ ...prev, ...patch }));
@@ -2471,7 +2589,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       <div className="relative flex-1 flex min-h-0 overflow-hidden">
         <div className={leftVisible && !zenMode ? 'absolute inset-y-0 left-0 z-30 md:static md:shrink-0' : 'hidden'}>
           <LeftSidebar
-            objectInspectorOpen={rightVisible && activeGroup === 'object'}
+            objectInspectorOpen={objectInspectorOpen}
+            inspectShortcut={inspectShortcut}
+            onInspectSelected={handleInspectSelected}
             linkLabels={linkLabels}
             placeChildren={placeChildren}
             viewer={viewer}
@@ -2482,15 +2602,15 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             focusedDay={focusedDay}
             onHoverDay={setHoveredDay}
             onToggleFocusDay={handleToggleFocusDay}
-            globalSmoothness={styleConfig.smoothness}
+            globalSmoothness={sidebarActions.globalSmoothness}
             daysOverride={styleConfig.hud.daysOverride}
             colorByDay={styleConfig.hud.colorByDay}
-            onSelectNode={selectNode}
-            onSelectRoute={selectRoute}
+            onSelectNode={selectNodeForMap}
+            onSelectRoute={selectRouteForMap}
             onUpdateNode={handleUpdateNode}
-            onCommitNodeCoords={rehydrateAffectedEdges}
+            onCommitNodeCoords={sidebarActions.onCommitNodeCoords}
             onAutoLayoutLabels={handleAutoLayoutLabels}
-            onDeleteNode={handleDeleteNode}
+            onDeleteNode={sidebarActions.onDeleteNode}
             onFlyToNode={(node) =>
               mapRef.current?.flyTo({
                 center: [node.lng, node.lat],
@@ -2498,19 +2618,15 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
                 duration: 550,
               })
             }
-            onStartConnectFrom={(nodeId) => {
-              setToolMode('connect');
-              setConnectFromId(nodeId);
-              showToast('请点击另一个站点以完成连线');
-            }}
+            onStartConnectFrom={sidebarActions.onStartConnectFrom}
             onUpdateRoute={handleUpdateRoute}
-            onReverseRoute={handleReverseRoute}
-            onDeleteRoute={handleDeleteRoute}
+            onReverseRoute={sidebarActions.onReverseRoute}
+            onDeleteRoute={sidebarActions.onDeleteRoute}
             onMoveRoute={handleMoveRoute}
             onSortRoutesByDay={handleSortRoutesByDay}
             onSortNodesByDay={handleSortNodesByDay}
-            onFetchTransitOptions={handleFetchTransitOptions}
-            onSelectTransitOption={handleSelectTransitOption}
+            onFetchTransitOptions={sidebarActions.onFetchTransitOptions}
+            onSelectTransitOption={sidebarActions.onSelectTransitOption}
             onRefetchAllRoutes={() => hydrateMissingRoutes(undefined, true)}
             schedule={scheduleAvailable && session ? {
               projectId: session.doc.id,

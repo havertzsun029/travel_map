@@ -899,6 +899,200 @@ async function testVisitPlanner({ browser, origin }) {
   }
 }
 
+async function testSplitInspectorTransitCards({ browser, origin }) {
+  const owner = await registerAccount(origin, 'split_owner');
+  const title = uniqueTitle('分栏公交项目');
+  const transitOptions = [
+    {
+      id: 'transit-option-1',
+      summary: '初始线路',
+      modes: ['HIGH_SPEED_TRAIN', 'BUS'],
+      durationMin: 36,
+      transfers: 0,
+      distanceKm: 15.2,
+      coords: [[135, 35], [136, 35]],
+    },
+    {
+      id: 'transit-option-2',
+      summary: '富山駅から庄川温泉郷へ向かう特急・路線バス乗り継ぎ案内（砺波駅経由）',
+      modes: ['HIGH_SPEED_TRAIN', 'BUS'],
+      durationMin: 58,
+      transfers: 1,
+      distanceKm: 18.6,
+      coords: [[135, 35], [136, 35]],
+    },
+    {
+      id: 'transit-option-3',
+      summary: 'ContinuousLongEnglishTransitOptionSummaryWithoutAnySpacesToVerifyResponsiveWrappingAndOverflowContainmentInsideTheInspectorCard',
+      modes: ['HIGH_SPEED_TRAIN', 'BUS'],
+      durationMin: 72,
+      transfers: 2,
+      distanceKm: 22.4,
+      coords: [[135, 35], [136, 35]],
+    },
+    {
+      id: 'transit-option-4',
+      summary: '富山站至庄川温泉乡高速巴士与铁道接驳方案（经砺波站前换乘）',
+      modes: ['HIGH_SPEED_TRAIN', 'BUS'],
+      durationMin: 89,
+      transfers: 1,
+      distanceKm: 26.8,
+      coords: [[135, 35], [136, 35]],
+    },
+  ];
+  const data = {
+    ...projectData(title, 'split'),
+    nodes: [
+      makeNode('split-a', '富山', 135, 35),
+      makeNode('split-b', '庄川', 136, 35),
+    ],
+    routes: [makeEdge('split-r', 'split-a', 'split-b', 135, 136)],
+  };
+  const projectId = await createProject(origin, owner, title, { data });
+  let intercepted = false;
+  const { context, page } = await openPage(browser, origin, owner, {
+    intercept: async (route, req, url) => {
+      if (req.method() !== 'GET' || url.pathname !== `/api/projects/${projectId}`) return false;
+      const response = await route.fetch();
+      const payload = await response.json();
+      const targetRoute = payload?.data?.routes?.[0];
+      assert.ok(targetRoute, '被拦截的项目详情缺少 data.routes[0]');
+      targetRoute.mode = 'transit';
+      targetRoute.transitSummary = '初始线路';
+      targetRoute.transitOptions = transitOptions;
+      intercepted = true;
+      await route.fulfill({
+        status: response.status(),
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify(payload),
+      });
+      return true;
+    },
+  });
+  try {
+    await waitForDashboard(page);
+    await waitAccountLoaded(page, owner);
+    await openProjectEditor(page, title);
+    const left = page.locator('#studio-itinerary');
+    await left.waitFor({ state: 'visible' });
+    const routeRowText = left.getByText(/富山\s*→\s*庄川/).first();
+    await routeRowText.waitFor({ state: 'visible' });
+    await routeRowText.click();
+    await waitUntil(() => intercepted, '捕获并改写项目详情响应');
+
+    const cards = page.locator('.ei-transit-card');
+    await waitUntil(async () => {
+      if (await cards.count() !== 4) return false;
+      for (let i = 0; i < 4; i++) {
+        if (!await cards.nth(i).isVisible()) return false;
+      }
+      return true;
+    }, '右侧 4 个公交方案卡');
+    assert.equal(await page.locator('#studio-itinerary .ei-transit-card').count(), 0,
+      '公交方案卡不应出现在左侧导航');
+    assert.equal(await cards.count(), 4, '右侧应恰好有 4 个公交方案卡');
+
+    const metrics = await cards.evaluateAll(nodes => nodes.map((node, index) => {
+      const rect = node.getBoundingClientRect();
+      const descendants = Array.from(node.querySelectorAll('*'))
+        .map(child => child.getBoundingClientRect())
+        .filter(child => child.width > 0 && child.height > 0);
+      const bounds = descendants.reduce((acc, child) => ({
+        left: Math.min(acc.left, child.left),
+        right: Math.max(acc.right, child.right),
+        top: Math.min(acc.top, child.top),
+        bottom: Math.max(acc.bottom, child.bottom),
+      }), {
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+      });
+      const host = node.closest('#studio-inspector, .rms-panel-scroll, aside');
+      const hostRect = host ? host.getBoundingClientRect() : null;
+      return {
+        index,
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+        clientWidth: node.clientWidth,
+        scrollWidth: node.scrollWidth,
+        clientHeight: node.clientHeight,
+        scrollHeight: node.scrollHeight,
+        contentLeft: bounds.left,
+        contentRight: bounds.right,
+        contentTop: bounds.top,
+        contentBottom: bounds.bottom,
+        hostLeft: hostRect ? hostRect.left : null,
+        hostRight: hostRect ? hostRect.right : null,
+        viewportWidth: window.innerWidth,
+      };
+    }));
+    assert.equal(metrics.length, 4, '应测得 4 个公交方案卡尺寸');
+    const tolerance = 1;
+    for (const card of metrics) {
+      const label = `第 ${card.index + 1} 个公交方案卡`;
+      assert.ok(card.width > 0 && card.height > 0, `${label}应有自然宽高`);
+      assert.ok(card.scrollWidth <= card.clientWidth + tolerance,
+        `${label}横向溢出（${card.scrollWidth} > ${card.clientWidth}）`);
+      assert.ok(card.scrollHeight <= card.clientHeight + tolerance,
+        `${label}纵向溢出或高度被截断（${card.scrollHeight} > ${card.clientHeight}）`);
+      assert.ok(card.contentLeft >= card.left - tolerance && card.contentRight <= card.right + tolerance,
+        `${label}子内容超出卡片宽度`);
+      assert.ok(card.contentTop >= card.top - tolerance && card.contentBottom <= card.bottom + tolerance,
+        `${label}子内容超出自然高度`);
+      assert.ok(card.left >= -tolerance && card.right <= card.viewportWidth + tolerance,
+        `${label}超出视口宽度`);
+      if (card.hostLeft !== null && card.hostRight !== null) {
+        assert.ok(card.left >= card.hostLeft - tolerance && card.right <= card.hostRight + tolerance,
+          `${label}超出右侧属性栏宽度`);
+      }
+    }
+    for (let i = 0; i < metrics.length; i++) {
+      for (let j = i + 1; j < metrics.length; j++) {
+        const a = metrics[i];
+        const b = metrics[j];
+        const separated =
+          a.right <= b.left + tolerance ||
+          b.right <= a.left + tolerance ||
+          a.bottom <= b.top + tolerance ||
+          b.bottom <= a.top + tolerance;
+        assert.ok(separated, `第 ${i + 1} 与第 ${j + 1} 个公交方案卡发生重叠`);
+      }
+    }
+
+    await cards.nth(1).click();
+    const applyButton = await waitUntil(async () => {
+      const scoped = cards.nth(1).getByRole('button', { name: '应用方案', exact: true });
+      const scopedCount = await scoped.count();
+      for (let i = 0; i < scopedCount; i++) {
+        if (await scoped.nth(i).isVisible() && await scoped.nth(i).isEnabled()) {
+          return scoped.nth(i);
+        }
+      }
+      const globalButtons = page.getByRole('button', { name: '应用方案', exact: true });
+      const count = await globalButtons.count();
+      const visible = [];
+      for (let i = 0; i < count; i++) {
+        const button = globalButtons.nth(i);
+        if (await button.isVisible() && await button.isEnabled()) visible.push(button);
+      }
+      return visible.length === 1 ? visible[0] : null;
+    }, '第二项公交方案的「应用方案」按钮');
+    await applyButton.click();
+    await waitUntil(async () => {
+      const states = await cards.evaluateAll(nodes =>
+        nodes.map(node => node.classList.contains('is-applied')));
+      return states[1] === true && states.every((applied, index) => index === 1 || !applied);
+    }, '第二项公交方案成为已应用方案');
+  } finally {
+    await context.close();
+  }
+}
+
 async function launchBrowser() {
   const playwrightEntry = process.env.ROUTEMAP_QA_PLAYWRIGHT;
   const browserExecutable = process.env.ROUTEMAP_QA_BROWSER;
@@ -936,14 +1130,16 @@ async function main() {
     server = await startServer(mock.origin, dataDir);
     browser = await launchBrowser();
     const context = { browser, origin: server.origin };
-    console.log('1/4 慢请求不覆盖栏目…');
+    console.log('1/5 慢请求不覆盖栏目…');
     await testSlowLoginNavigation(context);
-    console.log('2/4 邀请接受、撤父与子级独立授权…');
+    console.log('2/5 邀请接受、撤父与子级独立授权…');
     await testInvitationsAndAuthorization(context);
-    console.log('3/4 移除引用保留来源项目…');
+    console.log('3/5 移除引用保留来源项目…');
     await testReferenceRemovalKeepsSource(context);
-    console.log('4/4 日程、同地点多次停留、只读与足迹隔离…');
+    console.log('4/5 日程、同地点多次停留、只读与足迹隔离…');
     await testVisitPlanner(context);
+    console.log('5/5 分栏属性公交方案卡布局与应用切换…');
+    await testSplitInspectorTransitCards(context);
     console.log('浏览器回归全部通过。');
   } finally {
     try { await browser?.close(); } catch { /* ignore */ }

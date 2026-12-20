@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Anchor,
+  ArrowLeftRight,
   BusFront,
   ChevronDown,
   ChevronRight,
   Circle,
   Flag,
   Footprints,
+  GitBranch,
   Layers,
   LocateFixed,
   MapPin,
@@ -18,9 +20,10 @@ import {
   Star,
   Target,
   TrainFront,
+  Trash2,
   X,
 } from 'lucide-react';
-import type { MapNode, NodeIcon, RouteEdge, RouteMode } from '../types';
+import type { LabelDirection, MapNode, NodeIcon, RouteEdge, RouteMode } from '../types';
 import {
   DAY_OPTIONS,
   NODE_ICON_META,
@@ -29,6 +32,9 @@ import {
   ROUTE_MODE_ORDER,
 } from '../presets/mapStyle';
 import { formatDistance, formatDistanceCompact, getEdgeDistanceKm } from '../engine/distance';
+import { directionToOffset } from '../presets/samples';
+import type { LeftSidebarProps } from './LeftSidebar';
+import { TransitChoices } from './TransitChoices';
 import './editor-inspector.css';
 
 export type EditorContextProps = {
@@ -44,6 +50,17 @@ export type EditorContextProps = {
   showOverlays: boolean;
   onShowOverlays: (v: boolean) => void;
   childCount: number;
+  actions: Pick<
+    LeftSidebarProps,
+    | 'onCommitNodeCoords'
+    | 'onDeleteNode'
+    | 'onStartConnectFrom'
+    | 'onReverseRoute'
+    | 'onDeleteRoute'
+    | 'onFetchTransitOptions'
+    | 'onSelectTransitOption'
+    | 'globalSmoothness'
+  >;
 };
 
 interface EditorInspectorProps {
@@ -104,6 +121,17 @@ function ModeIcon({ mode, size = 15 }: { mode: RouteMode; size?: number }) {
       return <RouteIcon size={size} aria-hidden="true" />;
   }
 }
+
+const DIRECTIONS: Array<{ dir: LabelDirection; symbol: string; title: string }> = [
+  { dir: 'top-left', symbol: '↖', title: '左上' },
+  { dir: 'top', symbol: '↑', title: '正上' },
+  { dir: 'top-right', symbol: '↗', title: '右上' },
+  { dir: 'left', symbol: '←', title: '左侧' },
+  { dir: 'right', symbol: '→', title: '右侧' },
+  { dir: 'bottom-left', symbol: '↙', title: '左下' },
+  { dir: 'bottom', symbol: '↓', title: '正下' },
+  { dir: 'bottom-right', symbol: '↘', title: '右下' },
+];
 
 const LayersInspector: React.FC<{ editor: EditorContextProps }> = ({ editor }) => {
   const [query, setQuery] = useState('');
@@ -422,6 +450,27 @@ const ObjectInspector: React.FC<{ editor: EditorContextProps }> = ({ editor }) =
           </button>
         </div>
 
+        <div className="ei-action-row">
+          <button
+            type="button"
+            className="rms-btn rms-btn-soft ei-action-btn"
+            title="从此地点开始连线"
+            onClick={() => editor.actions.onStartConnectFrom(node.id)}
+          >
+            <GitBranch size={14} aria-hidden="true" />
+            <span>从此连线</span>
+          </button>
+          <button
+            type="button"
+            className="rms-btn rms-btn-danger ei-action-btn"
+            title="删除此目的地"
+            onClick={() => editor.actions.onDeleteNode(node.id)}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            <span>删除地点</span>
+          </button>
+        </div>
+
         <label className="ei-field">
           <span className="ei-field-label">名称</span>
           <input
@@ -521,6 +570,87 @@ const ObjectInspector: React.FC<{ editor: EditorContextProps }> = ({ editor }) =
             })}
           </div>
         </div>
+
+        <details className="ei-details">
+          <summary className="ei-details-summary">
+            <ChevronRight size={15} className="ei-details-chevron" aria-hidden="true" />
+            <span>坐标与标签方位</span>
+          </summary>
+          <div className="ei-details-body">
+            <div className="ei-coord-grid">
+              <label className="ei-coord-field">
+                <span>纬</span>
+                <input
+                  type="number"
+                  step="0.0005"
+                  value={Number(node.lat.toFixed(5))}
+                  aria-label="纬度"
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (!Number.isNaN(v)) editor.onUpdateNode(node.id, { lat: v });
+                  }}
+                  onBlur={() =>
+                    editor.actions.onCommitNodeCoords(node.id, node.lng, node.lat)
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      editor.actions.onCommitNodeCoords(node.id, node.lng, node.lat);
+                    }
+                  }}
+                />
+              </label>
+              <label className="ei-coord-field">
+                <span>经</span>
+                <input
+                  type="number"
+                  step="0.0005"
+                  value={Number(node.lng.toFixed(5))}
+                  aria-label="经度"
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (!Number.isNaN(v)) editor.onUpdateNode(node.id, { lng: v });
+                  }}
+                  onBlur={() =>
+                    editor.actions.onCommitNodeCoords(node.id, node.lng, node.lat)
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      editor.actions.onCommitNodeCoords(node.id, node.lng, node.lat);
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <div className="ei-field">
+              <span className="ei-field-label">标签方位</span>
+              <div className="ei-direction-grid" role="group" aria-label="标签方位">
+                {DIRECTIONS.map((d) => (
+                  <button
+                    key={d.dir}
+                    type="button"
+                    title={d.title}
+                    aria-label={d.title}
+                    className="rms-option rms-direction-btn"
+                    onClick={() => {
+                      const { offset, anchor } = directionToOffset(
+                        d.dir,
+                        node.tier === 'major',
+                        Boolean(node.icon && node.icon !== 'dot')
+                      );
+                      editor.onUpdateNode(
+                        node.id,
+                        { labelOffset: offset, labelAnchor: anchor },
+                        true
+                      );
+                    }}
+                  >
+                    {d.symbol}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </details>
       </div>
     );
   }
@@ -529,6 +659,7 @@ const ObjectInspector: React.FC<{ editor: EditorContextProps }> = ({ editor }) =
   const fromName = nodeMap.get(route.fromId)?.name ?? '未知地点';
   const toName = nodeMap.get(route.toId)?.name ?? '未知地点';
   const distanceKm = safeEdgeDistanceKm(route, nodeMap);
+  const isArcMode = route.mode === 'free-curve' || route.mode === 'flight';
 
   return (
     <div className="ei-root ei-object">
@@ -537,15 +668,35 @@ const ObjectInspector: React.FC<{ editor: EditorContextProps }> = ({ editor }) =
           <RouteIcon size={15} aria-hidden="true" />
           <span>路线</span>
         </span>
-        <button
-          type="button"
-          className="rms-btn rms-btn-soft ei-locate-btn"
-          title="在地图中定位此路线"
-          onClick={() => editor.onLocate(route.id, 'route')}
-        >
-          <LocateFixed size={14} aria-hidden="true" />
-          <span>定位</span>
-        </button>
+        <div className="ei-head-actions">
+          <button
+            type="button"
+            className="rms-btn rms-btn-soft ei-locate-btn"
+            title="在地图中定位此路线"
+            onClick={() => editor.onLocate(route.id, 'route')}
+          >
+            <LocateFixed size={14} aria-hidden="true" />
+            <span>定位</span>
+          </button>
+          <button
+            type="button"
+            className="rms-icon-btn"
+            title="反转起点与终点方向 (A ↔ B)"
+            aria-label="反转路线方向"
+            onClick={() => editor.actions.onReverseRoute(route.id)}
+          >
+            <ArrowLeftRight size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="rms-icon-btn is-danger"
+            title="删除此路段"
+            aria-label="删除此路段"
+            onClick={() => editor.actions.onDeleteRoute(route.id)}
+          >
+            <Trash2 size={16} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div className="ei-endpoints" aria-label="起终点">
@@ -600,7 +751,7 @@ const ObjectInspector: React.FC<{ editor: EditorContextProps }> = ({ editor }) =
                 }}
               >
                 <ModeIcon mode={mode} />
-                <span className="truncate">{ROUTE_MODE_META[mode].shortLabel}</span>
+                <span className="truncate">{mode === 'transit' ? '公交' : ROUTE_MODE_META[mode].shortLabel}</span>
               </button>
             );
           })}
@@ -632,30 +783,125 @@ const ObjectInspector: React.FC<{ editor: EditorContextProps }> = ({ editor }) =
       </label>
 
       {route.mode === 'transit' && (
-        <label className="ei-field">
-          <span className="ei-field-label">线路名</span>
-          <input
-            type="text"
-            className="rms-input"
-            value={route.transitSummary ?? ''}
-            placeholder="如 城巴 260 / 港岛线"
-            aria-label="线路名"
-            onChange={(e) => {
-              const recordUndo = transitSummaryUndoRef.current !== route.id;
-              if (recordUndo) transitSummaryUndoRef.current = route.id;
-              editor.onUpdateRoute(
-                route.id,
-                { transitSummary: e.target.value || undefined },
-                false,
-                recordUndo
-              );
-            }}
-            onBlur={() => {
-              transitSummaryUndoRef.current = null;
-            }}
+        <>
+          <TransitChoices
+            key={route.id}
+            route={route}
+            onFetch={(preference) =>
+              editor.actions.onFetchTransitOptions(route.id, preference, false)
+            }
+            onSelect={(option) => editor.actions.onSelectTransitOption(route.id, option)}
           />
-        </label>
+          <label className="ei-field">
+            <span className="ei-field-label">线路名</span>
+            <input
+              type="text"
+              className="rms-input"
+              value={route.transitSummary ?? ''}
+              placeholder="如 城巴 260 / 港岛线"
+              aria-label="线路名"
+              onChange={(e) => {
+                const recordUndo = transitSummaryUndoRef.current !== route.id;
+                if (recordUndo) transitSummaryUndoRef.current = route.id;
+                editor.onUpdateRoute(
+                  route.id,
+                  { transitSummary: e.target.value || undefined },
+                  false,
+                  recordUndo
+                );
+              }}
+              onBlur={() => {
+                transitSummaryUndoRef.current = null;
+              }}
+            />
+          </label>
+        </>
       )}
+
+      {route.error && (
+        <div role="alert" className="rms-inline-error">
+          {route.error}
+        </div>
+      )}
+
+      <details className="ei-details">
+        <summary className="ei-details-summary">
+          <ChevronRight size={15} className="ei-details-chevron" aria-hidden="true" />
+          <span>进阶参数与途经点</span>
+        </summary>
+        <div className="ei-details-body">
+          {!isArcMode ? (
+            <div className="rms-range-field">
+              <div className="rms-range-head">
+                <span>单段有机平滑度</span>
+                <span>
+                  {Math.round((route.smoothness ?? editor.actions.globalSmoothness) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={route.smoothness ?? editor.actions.globalSmoothness}
+                onChange={(e) =>
+                  editor.onUpdateRoute(
+                    route.id,
+                    { smoothness: parseFloat(e.target.value) },
+                    false,
+                    false
+                  )
+                }
+                className="rms-range"
+                aria-label="单段有机平滑度"
+              />
+            </div>
+          ) : (
+            <div className="rms-range-field">
+              <div className="rms-range-head">
+                <span>弧度弯曲</span>
+                <span>
+                  {(route.curveArch ?? (route.mode === 'flight' ? 0.24 : 0.16)).toFixed(2)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={-0.55}
+                max={0.55}
+                step={0.02}
+                value={route.curveArch ?? (route.mode === 'flight' ? 0.24 : 0.16)}
+                onChange={(e) =>
+                  editor.onUpdateRoute(
+                    route.id,
+                    { curveArch: parseFloat(e.target.value) },
+                    false,
+                    false
+                  )
+                }
+                className="rms-range"
+                aria-label="弧度弯曲"
+              />
+            </div>
+          )}
+
+          <div className="ei-via-row">
+            <span title="双击地图路线可新增途经控制点">
+              途经控制点：{route.viaPoints.length} 个
+            </span>
+            {route.viaPoints.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  editor.onUpdateRoute(route.id, { viaPoints: [] }, !isArcMode, true)
+                }
+                className="rms-link-btn"
+              >
+                清除
+              </button>
+            )}
+          </div>
+        </div>
+      </details>
     </div>
   );
 };

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Star,
   Circle,
   Trash2,
   Route as RouteIcon,
@@ -16,24 +15,19 @@ import {
   Plane,
   CalendarDays,
   ArrowUpDown,
-  ArrowLeftRight,
   ChevronUp,
   ChevronDown,
   GripVertical,
-  Check,
-  Search,
   Wand2,
-  Eye,
-  EyeOff,
   Anchor,
   Flag,
   Target,
   ArrowUpRight,
   Layers,
   Plus,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type {
-  LabelDirection,
   MapNode,
   NodeIcon,
   RouteEdge,
@@ -41,26 +35,18 @@ import type {
   TransitOption,
   TransitPreference,
 } from '../types';
-import { directionToOffset } from '../presets/samples';
-import {
-  DAY_OPTIONS,
-  DAY_PALETTE,
-  NODE_ICON_META,
-  NODE_ICON_ORDER,
-  ROUTE_MODE_META,
-  ROUTE_MODE_ORDER,
-} from '../presets/mapStyle';
+import { DAY_PALETTE } from '../presets/mapStyle';
 import {
   computeTripStats,
-  formatDistance,
   formatDistanceCompact,
   getEdgeDistanceKm,
 } from '../engine/distance';
 import VisitPlanner from './VisitPlanner';
 import { PlacePicker } from './PlaceChildrenPopover';
 import type { PlaceChildren } from './placeChildren';
+import '../itinerary-nav.css';
 
-interface LeftSidebarProps {
+export interface LeftSidebarProps {
   viewer: boolean;
   objectInspectorOpen?: boolean;
   nodes: MapNode[];
@@ -75,6 +61,8 @@ interface LeftSidebarProps {
   placeChildren?: PlaceChildren;
   onSelectNode: (id: string | null) => void;
   onSelectRoute: (id: string | null) => void;
+  onInspectSelected?: () => void;
+  inspectShortcut?: boolean;
   onHoverDay: (day: number | null) => void;
   onToggleFocusDay: (day: number | null) => void;
   onUpdateNode: (id: string, patch: Partial<MapNode>, recordUndo?: boolean) => void;
@@ -106,54 +94,6 @@ interface LeftSidebarProps {
     onLocate: (node: MapNode) => void;
     ensureSaved: () => Promise<boolean>;
   };
-}
-
-const DIRECTIONS: Array<{ dir: LabelDirection; symbol: string; title: string }> = [
-  { dir: 'top-left', symbol: '↖', title: '左上' },
-  { dir: 'top', symbol: '↑', title: '正上' },
-  { dir: 'top-right', symbol: '↗', title: '右上' },
-  { dir: 'left', symbol: '←', title: '左侧' },
-  { dir: 'right', symbol: '→', title: '右侧' },
-  { dir: 'bottom-left', symbol: '↙', title: '左下' },
-  { dir: 'bottom', symbol: '↓', title: '正下' },
-  { dir: 'bottom-right', symbol: '↘', title: '右下' },
-];
-
-const TRANSIT_PREFS: Array<{ id: TransitPreference; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'rail', label: '地铁/轨交' },
-  { id: 'bus', label: '巴士' },
-  { id: 'ferry', label: '渡轮' },
-];
-
-function translateTransitModeTag(mode: string): string {
-  switch (mode.toUpperCase()) {
-    case 'SUBWAY':
-    case 'METRO':
-      return '地铁';
-    case 'RAIL':
-    case 'REGIONAL_RAIL':
-    case 'LONG_DISTANCE':
-    case 'HIGH_SPEED_RAIL':
-    case 'NIGHT_RAIL':
-      return '铁路';
-    case 'TRAM':
-      return '电车';
-    case 'BUS':
-    case 'COACH':
-      return '巴士';
-    case 'FERRY':
-      return '渡轮';
-    case 'FUNICULAR':
-    case 'CABLE_CAR':
-    case 'GONDOLA':
-    case 'AERIAL_LIFT':
-      return '缆车';
-    case 'WALK':
-      return '步行';
-    default:
-      return mode;
-  }
 }
 
 function ModeIcon({ mode, className = 'rms-mode-icon h-4 w-4' }: { mode: RouteMode; className?: string }) {
@@ -220,43 +160,39 @@ function LinkReferenceBadge({
 
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   viewer,
-  objectInspectorOpen = false,
   nodes,
   routes,
   selectedNodeId,
   selectedRouteId,
   focusedDay,
-  globalSmoothness,
   daysOverride,
   colorByDay,
   linkLabels,
   placeChildren,
   onSelectNode,
   onSelectRoute,
+  onInspectSelected,
+  inspectShortcut = false,
   onHoverDay,
   onToggleFocusDay,
   onUpdateNode,
-  onCommitNodeCoords,
   onDeleteNode,
   onFlyToNode,
-  onStartConnectFrom,
   onAutoLayoutLabels,
-  onUpdateRoute,
-  onReverseRoute,
   onDeleteRoute,
   onMoveRoute,
   onSortRoutesByDay,
   onSortNodesByDay,
-  onFetchTransitOptions,
-  onSelectTransitOption,
   onRefetchAllRoutes,
   schedule,
 }) => {
   const [activeTab, setActiveTab] = useState<'nodes' | 'routes' | 'visits'>('routes');
+  const [dayFilterOpen, setDayFilterOpen] = useState(false);
   const [dragRouteIdx, setDragRouteIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
   const [placePickerNodeId, setPlacePickerNodeId] = useState<string | null>(null);
   const placeTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const scheduleActive = Boolean(schedule) && activeTab === 'visits';
 
   useEffect(() => {
@@ -270,6 +206,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   useEffect(() => {
     setPlacePickerNodeId(null);
   }, [selectedNodeId, selectedRouteId]);
+
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [activeTab]);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const selectedNode = !viewer && selectedNodeId && !selectedNodeId.startsWith('link:') ? nodeMap.get(selectedNodeId) ?? null : null;
@@ -303,8 +243,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     [routes, focusedDay]
   );
 
-  const selectedTransitPref: TransitPreference = selectedRoute?.transitPreference ?? 'all';
-  const isArcMode = selectedRoute?.mode === 'free-curve' || selectedRoute?.mode === 'flight';
+  const hasLocalSelection = Boolean(selectedNode || selectedRoute);
+  const showInspectShortcut = Boolean(inspectShortcut && !viewer && hasLocalSelection);
+  const showScheduleShortcut = Boolean(!scheduleActive && selectedNode && schedule);
 
   useEffect(() => {
     if (!placePickerNodeId) return;
@@ -322,16 +263,23 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   };
 
   return (
-    <aside id="studio-itinerary" data-visit-schedule={scheduleActive ? 'true' : undefined} className="rms-leftbar">
-      {/* Calm trip summary: three equal peers, no card fragmentation */}
+    <aside
+      id="studio-itinerary"
+      data-visit-schedule={scheduleActive ? 'true' : undefined}
+      className="rms-leftbar rms-itinerary-nav"
+    >
+      {/* One-line trip summary with a compact, collapsible day filter */}
       <div className="rms-trip-summary">
         <dl className="rms-trip-stats">
-          <div className="rms-trip-stat">
-            <dt>{scheduleActive ? '路线天数' : '行程天数'}</dt>
+          <div
+            className="rms-trip-stat"
+            title={scheduleActive ? '路线天数' : '行程天数'}
+          >
+            <dt className="rms-visually-hidden">{scheduleActive ? '路线天数' : '行程天数'}</dt>
             <dd>{stats.totalDays} 天</dd>
           </div>
-          <div className="rms-trip-stat">
-            <dt>总里程</dt>
+          <div className="rms-trip-stat" title="总里程">
+            <dt className="rms-visually-hidden">总里程</dt>
             <dd>
               {stats.totalDistanceKm < 20
                 ? stats.totalDistanceKm.toFixed(1)
@@ -339,49 +287,74 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               km
             </dd>
           </div>
-          <div className="rms-trip-stat">
-            <dt>目的地</dt>
+          <div className="rms-trip-stat" title="目的地">
+            <dt className="rms-visually-hidden">目的地</dt>
             <dd>{stats.stopCount} 站</dd>
           </div>
         </dl>
 
         {stats.dayBreakdown.length > 0 && (
-          <div className="rms-day-list" role="group" aria-label="按天筛选">
-            {focusedDay !== null && (
-              <button
-                type="button"
-                onClick={() => onToggleFocusDay(null)}
-                className="rms-day-chip"
-                title="恢复显示全部天数"
+          <div className="rms-day-filter">
+            <button
+              type="button"
+              className="rms-day-filter-toggle"
+              aria-expanded={dayFilterOpen}
+              aria-controls={dayFilterOpen ? 'rms-day-filter-panel' : undefined}
+              onClick={() => setDayFilterOpen((open) => !open)}
+              title={dayFilterOpen ? '收起按天筛选' : '展开按天筛选'}
+            >
+              <CalendarDays size={15} aria-hidden="true" />
+              <span className="rms-day-filter-label">按天筛选</span>
+              <span className="rms-day-filter-current">
+                {focusedDay !== null ? `D${focusedDay}` : '全部'}
+              </span>
+              <ChevronDown size={15} className="rms-day-filter-chevron" aria-hidden="true" />
+            </button>
+
+            {dayFilterOpen && (
+              <div
+                id="rms-day-filter-panel"
+                className="rms-day-list"
+                role="group"
+                aria-label="按天筛选"
               >
-                全部
-              </button>
+                {focusedDay !== null && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleFocusDay(null)}
+                    className="rms-day-chip rms-day-chip-all"
+                    title="恢复显示全部天数"
+                  >
+                    全部
+                  </button>
+                )}
+                {stats.dayBreakdown.map((d) => {
+                  const col = DAY_PALETTE[(d.day - 1) % DAY_PALETTE.length].stroke;
+                  const isFocused = focusedDay === d.day;
+                  return (
+                    <button
+                      key={d.day}
+                      type="button"
+                      aria-pressed={isFocused}
+                      onMouseEnter={() => onHoverDay(d.day)}
+                      onMouseLeave={() => onHoverDay(null)}
+                      onClick={() => onToggleFocusDay(isFocused ? null : d.day)}
+                      className={`rms-day-chip${isFocused ? ' is-active' : ''}`}
+                      title={isFocused ? '再次点击取消单日聚焦' : `悬停高亮 / 点击聚焦第 ${d.day} 天行程`}
+                    >
+                      {colorByDay && (
+                        <span
+                          className="rms-day-dot"
+                          style={{ background: col }}
+                        />
+                      )}
+                      <span className="rms-day-label">D{d.day}</span>
+                      <span className="rms-day-distance">{formatDistanceCompact(d.distanceKm)}</span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
-            {stats.dayBreakdown.map((d) => {
-              const col = DAY_PALETTE[(d.day - 1) % DAY_PALETTE.length].stroke;
-              const isFocused = focusedDay === d.day;
-              return (
-                <button
-                  key={d.day}
-                  type="button"
-                  aria-pressed={isFocused}
-                  onMouseEnter={() => onHoverDay(d.day)}
-                  onMouseLeave={() => onHoverDay(null)}
-                  onClick={() => onToggleFocusDay(isFocused ? null : d.day)}
-                  className={`rms-day-chip${isFocused ? ' is-active' : ''}`}
-                  title={isFocused ? '再次点击取消单日聚焦' : `悬停高亮 / 点击聚焦第 ${d.day} 天行程`}
-                >
-                  {colorByDay && (
-                    <span
-                      className="rms-day-dot"
-                      style={{ background: col }}
-                    />
-                  )}
-                  <span className="rms-day-label">D{d.day}</span>
-                  <span className="rms-day-distance">{formatDistanceCompact(d.distanceKm)}</span>
-                </button>
-              );
-            })}
           </div>
         )}
       </div>
@@ -389,6 +362,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       {/* Tabs */}
       <div className={`rms-tabs ${schedule ? 'grid-cols-3' : 'grid-cols-2'}`}>
         <button
+          type="button"
           onClick={() => setActiveTab('nodes')}
           className={`rms-tab${activeTab === 'nodes' ? ' is-active' : ''}`}
         >
@@ -398,6 +372,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </span>
         </button>
         <button
+          type="button"
           onClick={() => setActiveTab('routes')}
           className={`rms-tab${activeTab === 'routes' ? ' is-active' : ''}`}
         >
@@ -422,481 +397,37 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         )}
       </div>
 
-      {/* Selected Node Inspector */}
-      {!scheduleActive && selectedNode && (
-        <div className="rms-inspector">
-          <div className="rms-inspector-head">
-            <div className="rms-inspector-title-wrap">
-              <span className="rms-inspector-title">编辑选中目的地</span>
-              {schedule && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('visits')}
-                  className="rms-link-btn"
-                  title="在日程中查看此地点并预选关联"
-                >
-                  <CalendarDays size={14} aria-hidden="true" />
-                  <span>查看日程</span>
-                </button>
-              )}
-            </div>
-            <div className="rms-inspector-actions">
-              <button
-                onClick={() => onStartConnectFrom(selectedNode.id)}
-                className="rms-btn rms-btn-soft"
-              >
-                从此连线
-              </button>
-              {!objectInspectorOpen && (
-                <button
-                  onClick={() =>
-                    onUpdateNode(selectedNode.id, { hideLabel: !selectedNode.hideLabel }, true)
-                  }
-                  className={`rms-icon-btn${selectedNode.hideLabel ? ' is-active' : ''}`}
-                  aria-pressed={selectedNode.hideLabel}
-                  title={selectedNode.hideLabel ? '显示该站点文字标签' : '隐藏该站点文字标签'}
-                >
-                  {selectedNode.hideLabel ? (
-                    <EyeOff size={16} />
-                  ) : (
-                    <Eye size={16} />
-                  )}
-                </button>
-              )}
-              <button
-                onClick={() => onDeleteNode(selectedNode.id)}
-                className="rms-icon-btn is-danger"
-                title="删除此目的地"
-              >
-                <Trash2 size={16} />
-              </button>
-            </div>
-          </div>
-
-          {!objectInspectorOpen && (
-            <>
-              <input
-                type="text"
-                value={selectedNode.name}
-                onChange={(e) => onUpdateNode(selectedNode.id, { name: e.target.value })}
-                className="rms-input"
-                placeholder="显示地名"
-                aria-label="显示地名"
-              />
-
-              <div className="rms-inspector-row">
-                <button
-                  onClick={() => onUpdateNode(selectedNode.id, { tier: 'major' }, true)}
-                  aria-pressed={selectedNode.tier === 'major'}
-                  className={`rms-option${selectedNode.tier === 'major' ? ' is-active' : ''}`}
-                >
-                  <Star size={14} className="fill-current" aria-hidden="true" />
-                  主要
-                </button>
-                <button
-                  onClick={() => onUpdateNode(selectedNode.id, { tier: 'minor' }, true)}
-                  aria-pressed={selectedNode.tier === 'minor'}
-                  className={`rms-option${selectedNode.tier === 'minor' ? ' is-active' : ''}`}
-                >
-                  <Circle size={12} className="fill-current" aria-hidden="true" />
-                  次要
-                </button>
-                <select
-                  value={selectedNode.day ?? ''}
-                  aria-label="归属天数"
-                  onChange={(e) =>
-                    onUpdateNode(
-                      selectedNode.id,
-                      { day: e.target.value ? parseInt(e.target.value, 10) : undefined },
-                      true
-                    )
-                  }
-                  className="rms-select"
-                >
-                  <option value="">不限天</option>
-                  {DAY_OPTIONS.map((d) => (
-                    <option key={d} value={d}>
-                      Day {d}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Minimal Semantic Node Marker Strip (Dot / Airport / Station / Port / Start / End) */}
-              <div className="rms-option-grid rms-icon-grid" role="group" aria-label="地点标记">
-                {NODE_ICON_ORDER.map((iconId) => {
-                  const active = (selectedNode.icon ?? 'dot') === iconId;
-                  return (
-                    <button
-                      key={iconId}
-                      type="button"
-                      onClick={() => onUpdateNode(selectedNode.id, { icon: iconId }, true)}
-                      title={NODE_ICON_META[iconId].description}
-                      aria-pressed={active}
-                      className={`rms-option rms-icon-option${active ? ' is-active' : ''}`}
-                    >
-                      <NodeKindIcon icon={iconId} className="h-4 w-4" />
-                      <span>{NODE_ICON_META[iconId].shortLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
+      {/* Pure navigation shortcuts (no property editing in the left rail) */}
+      {(showScheduleShortcut || showInspectShortcut) && (
+        <div className="rms-context-actions" role="group" aria-label="选中对象快捷操作">
+          {showScheduleShortcut && (
+            <button
+              type="button"
+              onClick={() => {
+                setPlacePickerNodeId(null);
+                setActiveTab('visits');
+              }}
+              className="rms-context-btn"
+              title="在日程中查看此地点并预选关联"
+            >
+              <CalendarDays size={15} aria-hidden="true" />
+              <span>查看日程</span>
+            </button>
           )}
-
-          <div className="rms-coord-grid">
-            <label className="rms-coord-field">
-              <span>纬</span>
-              <input
-                type="number"
-                step="0.0005"
-                value={Number(selectedNode.lat.toFixed(5))}
-                onChange={(e) => {
-                  const v = parseFloat(e.target.value);
-                  if (!Number.isNaN(v)) onUpdateNode(selectedNode.id, { lat: v });
-                }}
-                onBlur={() => onCommitNodeCoords(selectedNode.id, selectedNode.lng, selectedNode.lat)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    onCommitNodeCoords(selectedNode.id, selectedNode.lng, selectedNode.lat);
-                  }
-                }}
-              />
-            </label>
-            <label className="rms-coord-field">
-              <span>经</span>
-              <input
-                type="number"
-                step="0.0005"
-                value={Number(selectedNode.lng.toFixed(5))}
-                onChange={(e) => {
-                  const v = parseFloat(e.target.value);
-                  if (!Number.isNaN(v)) onUpdateNode(selectedNode.id, { lng: v });
-                }}
-                onBlur={() => onCommitNodeCoords(selectedNode.id, selectedNode.lng, selectedNode.lat)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    onCommitNodeCoords(selectedNode.id, selectedNode.lng, selectedNode.lat);
-                  }
-                }}
-              />
-            </label>
-          </div>
-
-          <div>
-            <div className="rms-field-label">
-              标签方位（拖动文字或方向键微调）
-            </div>
-            <div className="rms-direction-grid">
-              {DIRECTIONS.map((d) => (
-                <button
-                  key={d.dir}
-                  title={d.title}
-                  onClick={() => {
-                    const { offset, anchor } = directionToOffset(
-                      d.dir,
-                      selectedNode.tier === 'major',
-                      Boolean(selectedNode.icon && selectedNode.icon !== 'dot')
-                    );
-                    onUpdateNode(
-                      selectedNode.id,
-                      { labelOffset: offset, labelAnchor: anchor },
-                      true
-                    );
-                  }}
-                  className="rms-option rms-direction-btn"
-                >
-                  {d.symbol}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Selected Route Inspector */}
-      {!scheduleActive && selectedRoute && (
-        <div className="rms-inspector rms-route-inspector">
-          <div className="rms-inspector-head">
-            <div className="min-w-0 flex-1">
-              <div className="rms-inspector-title">
-                {nodeMap.get(selectedRoute.fromId)?.name ?? '?'} →{' '}
-                {nodeMap.get(selectedRoute.toId)?.name ?? '?'}
-              </div>
-              <div className="rms-row-meta mt-0.5">
-                <span>{formatDistance(getEdgeDistanceKm(selectedRoute, nodeMap), 'zh')}</span>
-                {selectedRoute.transitSummary && (
-                  <span className="rms-tag">
-                    {selectedRoute.transitSummary}
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className="rms-inspector-actions">
-              <button
-                onClick={() => onReverseRoute(selectedRoute.id)}
-                className="rms-icon-btn"
-                title="反转起点与终点方向 (A ↔ B)"
-              >
-                <ArrowLeftRight size={16} />
-              </button>
-              <button
-                onClick={() => onDeleteRoute(selectedRoute.id)}
-                className="rms-icon-btn is-danger"
-                title="删除此路段"
-              >
-                <Trash2 size={16} />
-              </button>
-            </div>
-          </div>
-
-          {!objectInspectorOpen && (
-            <>
-              {/* 6-Mode Selector */}
-              <div className="rms-option-grid grid-cols-3">
-                {ROUTE_MODE_ORDER.map((mode) => (
-                  <button
-                    key={mode}
-                    onClick={() =>
-                      onUpdateRoute(
-                        selectedRoute.id,
-                        {
-                          mode,
-                          transitSummary: undefined,
-                          transitOptions: undefined,
-                          selectedTransitOptionId: undefined,
-                          transitPreference: mode === 'transit' ? selectedTransitPref : undefined,
-                          curveArch:
-                            mode === 'flight'
-                              ? selectedRoute.curveArch ?? 0.24
-                              : mode === 'free-curve'
-                                ? selectedRoute.curveArch ?? 0.18
-                                : selectedRoute.curveArch,
-                        },
-                        mode !== 'free-curve' && mode !== 'flight'
-                      )
-                    }
-                    aria-pressed={selectedRoute.mode === mode}
-                    className={`rms-option${selectedRoute.mode === mode ? ' is-active' : ''}`}
-                    title={ROUTE_MODE_META[mode].description}
-                  >
-                    <ModeIcon mode={mode} className="rms-mode-icon h-4 w-4" />
-                    <span className="truncate">{ROUTE_MODE_META[mode].shortLabel}</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Day Picker row */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="rms-meta">归属天数</span>
-                <select
-                  value={selectedRoute.day ?? ''}
-                  aria-label="归属天数"
-                  onChange={(e) =>
-                    onUpdateRoute(selectedRoute.id, {
-                      day: e.target.value ? parseInt(e.target.value, 10) : undefined,
-                    })
-                  }
-                  className="rms-select rms-day-select"
-                >
-                  <option value="">不限天</option>
-                  {DAY_OPTIONS.map((d) => (
-                    <option key={d} value={d}>
-                      Day {d}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </>
+          {showInspectShortcut && (
+            <button
+              type="button"
+              onClick={() => {
+                setPlacePickerNodeId(null);
+                onInspectSelected?.();
+              }}
+              className="rms-context-btn is-primary"
+              title="打开选中对象的属性面板"
+            >
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              <span>打开属性</span>
+            </button>
           )}
-
-          {/* Public Transit Manual Selection & Customization Panel */}
-          {selectedRoute.mode === 'transit' && (
-            <div className="rms-subsection">
-              <div className="rms-subsection-head">
-                <span className="rms-subsection-title">公共交通路线选择与修改</span>
-                {selectedRoute.viaPoints.length === 0 && (
-                  <button
-                    onClick={() =>
-                      onFetchTransitOptions(selectedRoute.id, selectedTransitPref, false)
-                    }
-                    disabled={selectedRoute.loading}
-                    className="rms-link-btn"
-                    title="重新获取可选公共交通方案"
-                  >
-                    {selectedRoute.loading ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <Search size={14} />
-                    )}
-                    <span>查候选方案</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="rms-transit-prefs">
-                {TRANSIT_PREFS.map((pref) => {
-                  const active = selectedTransitPref === pref.id;
-                  return (
-                    <button
-                      key={pref.id}
-                      onClick={() => onFetchTransitOptions(selectedRoute.id, pref.id, true)}
-                      disabled={selectedRoute.loading}
-                      aria-pressed={active}
-                      className={`rms-option${active ? ' is-active' : ''}`}
-                    >
-                      {pref.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {selectedRoute.viaPoints.length > 0 ? (
-                <div className="rms-meta rms-note">
-                  已添加 {selectedRoute.viaPoints.length} 个途经控制点（按分段自动衔接）。如需浏览直达候选方案，可先清除途经点。
-                </div>
-              ) : selectedRoute.loading ? (
-                <div className="rms-meta flex items-center justify-center gap-2 py-2">
-                  <Loader2 size={16} className="animate-spin text-[var(--ui-primary)]" aria-hidden="true" />
-                  <span>正在查询可选公交/地铁方案…</span>
-                </div>
-              ) : selectedRoute.transitOptions && selectedRoute.transitOptions.length > 0 ? (
-                <div className="rms-transit-options">
-                  {selectedRoute.transitOptions.map((opt) => {
-                    const isPicked =
-                      selectedRoute.selectedTransitOptionId === opt.id ||
-                      (!selectedRoute.selectedTransitOptionId &&
-                        selectedRoute.transitSummary === opt.summary);
-                    const modeTags = Array.from(
-                      new Set(opt.modes.map(translateTransitModeTag))
-                    ).slice(0, 2);
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onSelectTransitOption(selectedRoute.id, opt)}
-                        aria-pressed={isPicked}
-                        className={`rms-transit-option${isPicked ? ' is-selected' : ''}`}
-                      >
-                        <div className="rms-transit-option-main">
-                          <div className="rms-transit-option-tags">
-                            {modeTags.map((tag) => (
-                              <span key={tag} className="rms-tag">
-                                {tag}
-                              </span>
-                            ))}
-                            <span className="rms-transit-option-summary">
-                              {opt.summary}
-                            </span>
-                          </div>
-                          <div className="rms-transit-option-meta">
-                            约 {opt.durationMin} 分 ·{' '}
-                            {opt.transfers === 0 ? '直达' : `换乘 ${opt.transfers} 次`} ·{' '}
-                            {formatDistanceCompact(opt.distanceKm)}
-                          </div>
-                        </div>
-                        {isPicked && (
-                          <Check size={16} className="shrink-0 text-[var(--ui-primary)]" aria-hidden="true" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : selectedRoute.transitOptions === undefined ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onFetchTransitOptions(selectedRoute.id, selectedTransitPref, false)
-                  }
-                  className="rms-btn w-full"
-                >
-                  点击查找并手动挑选可选线路方案
-                </button>
-              ) : (
-                <div className="rms-meta rms-note">
-                  暂无更多实时候选方案，可切换上方偏好，或双击地图路线插入控制点手动改道。
-                </div>
-              )}
-
-              {!objectInspectorOpen && (
-                <div className="rms-line-row">
-                  <span>线路名</span>
-                  <input
-                    type="text"
-                    value={selectedRoute.transitSummary ?? ''}
-                    aria-label="线路名"
-                    onChange={(e) =>
-                      onUpdateRoute(selectedRoute.id, {
-                        transitSummary: e.target.value || undefined,
-                      })
-                    }
-                    placeholder="手动填写线路（如 城巴 260 / 港岛线）"
-                    className="rms-input"
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {selectedRoute.error && (
-            <div role="alert" className="rms-inline-error">
-              {selectedRoute.error}
-            </div>
-          )}
-
-          {!isArcMode ? (
-            <div className="rms-range-field">
-              <div className="rms-range-head">
-                <span>单段有机平滑度</span>
-                <span>
-                  {Math.round((selectedRoute.smoothness ?? globalSmoothness) * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.02}
-                value={selectedRoute.smoothness ?? globalSmoothness}
-                onChange={(e) =>
-                  onUpdateRoute(selectedRoute.id, { smoothness: parseFloat(e.target.value) })
-                }
-                className="rms-range"
-              />
-            </div>
-          ) : (
-            <div className="rms-range-field">
-              <div className="rms-range-head">
-                <span>弧度弯曲</span>
-                <span>
-                  {(selectedRoute.curveArch ?? (selectedRoute.mode === 'flight' ? 0.24 : 0.16)).toFixed(2)}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={-0.55}
-                max={0.55}
-                step={0.02}
-                value={selectedRoute.curveArch ?? (selectedRoute.mode === 'flight' ? 0.24 : 0.16)}
-                onChange={(e) =>
-                  onUpdateRoute(selectedRoute.id, { curveArch: parseFloat(e.target.value) })
-                }
-                className="rms-range"
-              />
-            </div>
-          )}
-
-          <div className="rms-via-row">
-            <span>途径控制点：{selectedRoute.viaPoints.length} 个（双击路线新增）</span>
-            {selectedRoute.viaPoints.length > 0 && (
-              <button
-                onClick={() => onUpdateRoute(selectedRoute.id, { viaPoints: [] }, !isArcMode)}
-                className="rms-link-btn"
-              >
-                清除
-              </button>
-            )}
-          </div>
         </div>
       )}
 
@@ -916,28 +447,34 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           />
         </div>
       ) : (
-        <div className="rms-leftbar-body">
+        <div ref={bodyRef} className="rms-leftbar-body">
           {activeTab === 'nodes' ? (
           <>
-            {!viewer && nodes.some((n) => !n.id.startsWith('link:')) && (
-              <div className="rms-list-toolbar">
-                <button
-                  onClick={onAutoLayoutLabels}
-                  className="rms-link-btn"
-                  title="根据路线切线与相邻点自动为全部地名挑选不压线的方位"
-                >
-                  <Wand2 size={15} aria-hidden="true" />
-                  <span>标签智能避让</span>
-                </button>
-                {nodes.length > 1 && (
-                  <button
-                    onClick={onSortNodesByDay}
-                    className="rms-link-btn is-muted"
-                    title="按天数（Day 1 ~ Day 20）自动排列目的地"
-                  >
-                    <ArrowUpDown size={15} aria-hidden="true" />
-                    <span>按天排序</span>
-                  </button>
+            {!viewer && (
+              <div className="rms-list-toolbar" role="toolbar" aria-label="目的地工具">
+                {nodes.some((n) => !n.id.startsWith('link:')) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onAutoLayoutLabels}
+                      className="rms-nav-tool"
+                      aria-label="标签智能避让"
+                      title="根据路线切线与相邻点自动为全部地名挑选不压线的方位"
+                    >
+                      <Wand2 size={16} aria-hidden="true" />
+                    </button>
+                    {nodes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={onSortNodesByDay}
+                        className="rms-nav-tool"
+                        aria-label="按天排序"
+                        title="按天数（Day 1 ~ Day 20）自动排列目的地"
+                      >
+                        <ArrowUpDown size={16} aria-hidden="true" />
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -988,6 +525,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           )}
                           <span
                             className={`rms-row-title${node.tier === 'major' ? ' is-major' : ''}${node.hideLabel ? ' is-hidden-label' : ''}`}
+                            title={node.name}
                           >
                             {node.name}
                           </span>
@@ -1093,6 +631,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               {!viewer && (
                                 <>
                                   <button
+                                    type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       onUpdateNode(
@@ -1107,14 +646,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                     {node.tier === 'major' ? '主要' : '次要'}
                                   </button>
                                   <button
+                                    type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       onDeleteNode(node.id);
                                     }}
                                     className="rms-icon-btn is-danger rms-hover-actions"
                                     title="删除此目的地"
+                                    aria-label="删除此目的地"
                                   >
-                                    <Trash2 size={16} />
+                                    <Trash2 size={16} aria-hidden="true" />
                                   </button>
                                 </>
                               )}
@@ -1152,24 +693,30 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </>
           ) : (
           <>
-            {!viewer && routes.some((r) => !r.id.startsWith('link:')) && (
-              <div className="rms-list-toolbar">
-                <button
-                  onClick={onSortRoutesByDay}
-                  className="rms-link-btn"
-                  title="按天数与连接顺序自动排列全部路段（也可拖动每段微调顺序）"
-                >
-                  <ArrowUpDown size={15} aria-hidden="true" />
-                  <span>按天自动排序</span>
-                </button>
-                <button
-                  onClick={onRefetchAllRoutes}
-                  className="rms-link-btn is-muted"
-                  title="清除路由缓存并重新规划全部路线"
-                >
-                  <RefreshCw size={15} aria-hidden="true" />
-                  <span>重算全部轨迹</span>
-                </button>
+            {!viewer && (
+              <div className="rms-list-toolbar" role="toolbar" aria-label="路线工具">
+                {routes.some((r) => !r.id.startsWith('link:')) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onSortRoutesByDay}
+                      className="rms-nav-tool"
+                      aria-label="按天自动排序"
+                      title="按天数与连接顺序自动排列全部路段（也可拖动每段微调顺序）"
+                    >
+                      <ArrowUpDown size={16} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onRefetchAllRoutes}
+                      className="rms-nav-tool"
+                      aria-label="重算全部轨迹"
+                      title="清除路由缓存并重新规划全部路线"
+                    >
+                      <RefreshCw size={16} aria-hidden="true" />
+                    </button>
+                  </>
+                )}
               </div>
             )}
             {visibleRoutesWithIndex.length === 0 ? (
@@ -1198,6 +745,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   const isDragging = dragRouteIdx === origIndex;
                   const isDropTarget =
                     dropTargetIdx === origIndex && dragRouteIdx !== null && dragRouteIdx !== origIndex;
+                  const routeTitle = `${from?.name ?? '?'} → ${to?.name ?? '?'}`;
 
                   return (
                     <React.Fragment key={edge.id}>
@@ -1256,19 +804,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             <ModeIcon mode={edge.mode} className="rms-mode-icon h-4 w-4" />
                           )}
                           <div className="rms-row-text">
-                            <div className="rms-row-title">
-                              {from?.name ?? '?'} → {to?.name ?? '?'}
+                            <div className="rms-row-title" title={routeTitle}>
+                              {routeTitle}
                             </div>
                             <div className="rms-row-meta">
-                              {edge.day && (
-                                <span className="font-medium text-[var(--ui-primary)]">D{edge.day}</span>
-                              )}
                               <span>{formatDistanceCompact(distKm)}</span>
-                              {edge.transitSummary && (
-                                <span className="rms-tag">
-                                  {edge.transitSummary}
-                                </span>
-                              )}
                             </div>
                           </div>
                         </div>
@@ -1285,8 +825,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                 }}
                                 className="rms-reorder-btn"
                                 title="上移一段"
+                                aria-label="上移一段"
                               >
-                                <ChevronUp size={14} />
+                                <ChevronUp size={14} aria-hidden="true" />
                               </button>
                               <button
                                 type="button"
@@ -1297,8 +838,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                 }}
                                 className="rms-reorder-btn"
                                 title="下移一段"
+                                aria-label="下移一段"
                               >
-                                <ChevronDown size={14} />
+                                <ChevronDown size={14} aria-hidden="true" />
                               </button>
                             </div>
                           )}
@@ -1312,8 +854,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             }}
                             className="rms-icon-btn is-danger rms-hover-actions shrink-0"
                             title="删除此路段"
+                            aria-label="删除此路段"
                           >
-                            <Trash2 size={16} />
+                            <Trash2 size={16} aria-hidden="true" />
                           </button>}
                         </div>
                       </div>
