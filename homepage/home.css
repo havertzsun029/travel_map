@@ -1,0 +1,38 @@
+@font-face {font-family:"Instrument Serif";src:url(vendor/instrument-serif-latin-400-normal.woff2);font-display:swap}
+@font-face {font-family:"Instrument Serif";src:url(vendor/instrument-serif-latin-400-italic.woff2);font-style:italic;font-display:swap}
+@font-face {font-family:Inter;src:url(vendor/inter-latin-wght-normal.woff2);font-weight:100 900;font-display:swap}
+@font-face {font-family:Syne;src:url(vendor/syne-latin-wght-normal.woff2);font-weight:400 800;font-display:swap}
+.topbar {display:flex;justify-content:space-between}
+.topbar h1 {display:flex;margin:0;font-weight:400}
+.brand .name {font-size:13px;letter-spacing:.04em;color:var(--ink-soft);border-left:1px solid var(--hairline);padding-left:12px;margin-left:3px}
+.brand .brand-mark {font-size:17px;letter-spacing:-.03em}
+.controls {display:flex;align-items:center;gap:4px;position:relative}
+.controls button {display:grid;place-items:center;color:var(--ink);background:transparent;border:0;cursor:pointer;font:inherit}
+.controls>button {width:40px;height:40px;border-radius:50%}
+.controls button:hover,#settings[aria-expanded=true] {background:var(--hairline)}
+[data-theme=light] .sun,[data-theme=dark] .moon,[hidden] {display:none!important}
+#panel {position:absolute;top:calc(100% + 12px);right:0;padding:14px;background:var(--surface,var(--bg));border:1px solid var(--hairline);border-radius:12px;box-shadow:0 10px 40px #0002;font-size:13px}
+#panel div {display:flex;align-items:center;gap:4px;white-space:nowrap}
+#panel div+div {margin-top:9px}
+#panel span {color:var(--ink-soft);padding:0 10px 0 5px}
+#panel button {border-radius:6px;min-height:36px;min-width:52px}
+#panel button[aria-pressed=true] {background:var(--ink);color:var(--bg)}
+article.slab {cursor:default}
+.pending {font-size:12px;white-space:nowrap;color:currentColor;opacity:.7}
+.slab-copy .slab-desc {font-size:13px;line-height:1.6}
+.slab-music .slab-glyph,.slab-travel .slab-glyph {font-style:italic}
+.footer-beian a {font-size:13px;color:var(--ink-soft)}
+@media(max-width:860px) {
+  .brand .name {font-size:12px;padding-left:8px;margin-left:0}
+  .brand .brand-mark {font-size:15px}
+  .gallery-col .slab[data-plane] {z-index:10}
+  .gallery-col .slab {padding:18px;min-height:280px}
+  .slab-copy .slab-desc {font-size:12px}
+}
+
+@media (min-width:861px) {
+  .col-2 .slab-foot {padding-left:clamp(10px,3.4vw,58px)}
+}
+@media (max-width:460px) {
+  .slab-travel .slab-desc {max-width:12em}
+}

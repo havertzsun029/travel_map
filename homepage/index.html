@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>hzsun.top · 个人工具小站</title>
+  <meta name="description" content="旅行地图、连续体机器人研究与个人工具。">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="silver.css" data-skin="silver">
+  <link rel="stylesheet" href="titanium.css" data-skin="titanium" media="not all">
+  <link rel="stylesheet" href="ceramic-gold.css" data-skin="ceramic-gold" media="not all">
+  <link rel="stylesheet" href="home.css">
+  <script src="appearance.js"></script>
+</head>
+<body>
+  <div class="instrument-grid atelier-grid" aria-hidden="true"></div>
+  <canvas id="robot-webgl" aria-hidden="true"></canvas>
+  <header class="topbar">
+    <h1><a class="brand" href="#top"><span class="brand-mark">hzsun.top</span><span class="name">个人工具小站</span></a></h1>
+    <div class="controls">
+      <button id="light" title="切换明暗" aria-label="切换明暗">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <path class="moon" d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/>
+          <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+        </svg>
+      </button>
+      <button id="settings" aria-expanded="false" aria-controls="panel" title="外观设置" aria-label="外观设置">
+        <svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M3 7h9m5 0h4M3 17h4m5 0h9"/><circle cx="14.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/></svg>
+      </button>
+      <div id="panel" hidden>
+        <div role="group" aria-label="风格"><span>风格</span>
+          <button data-style-button="silver">银白</button><button data-style-button="titanium">钛黑</button><button data-style-button="ceramic-gold">瓷金</button>
+        </div>
+        <div role="group" aria-label="视角"><span>视角</span>
+          <button data-set-camera="gallery">标准</button><button data-set-camera="macro">微距</button><button data-set-camera="elevated">俯视</button>
+        </div>
+        <div role="group" aria-label="动作"><span>动作</span>
+          <button data-set-motion="mouse">跟随</button><button data-set-motion="auto">自动</button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main id="top" class="page-shell">
+    <section class="gallery-shell" aria-label="栏目入口画廊">
+      <div class="gallery-col col-1">
+        <a
+          class="slab slab-travel"
+          href="https://map.hzsun.top"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-id="travel"
+          data-parallax="0.065"
+        >
+          <div class="slab-stage">
+            <div class="slab-wm" aria-hidden="true">
+              <svg viewBox="0 0 280 280" fill="none" stroke="currentColor" stroke-width="0.72">
+                <circle cx="140" cy="140" r="118" stroke-dasharray="2 5" />
+                <circle cx="140" cy="140" r="88" />
+                <ellipse cx="140" cy="140" rx="88" ry="38" />
+                <ellipse cx="140" cy="140" rx="44" ry="88" />
+                <line x1="12" y1="140" x2="268" y2="140" stroke-opacity="0.58" />
+                <line x1="140" y1="12" x2="140" y2="268" stroke-opacity="0.58" />
+                <path d="M58 192 C98 112, 168 156, 224 88" stroke-width="1.15" />
+                <circle cx="58" cy="192" r="3" fill="currentColor" />
+                <circle cx="224" cy="88" r="3" fill="currentColor" />
+              </svg>
+            </div>
+            <span class="slab-glyph" aria-hidden="true">Tr</span>
+          </div>
+          <div class="slab-foot">
+            <div class="slab-copy">
+              <span class="slab-title">Travel</span>
+              <span class="slab-desc">旅行地图 · 登录使用 · 注册需邀请</span>
+            </div>
+            <span class="slab-arrow" aria-hidden="true">↗</span>
+          </div>
+        </a>
+
+        <article
+          class="slab slab-music"
+          data-id="music"
+          data-plane="front"
+          data-parallax="-0.04"
+        >
+          <div class="slab-stage">
+            <div class="slab-wm" aria-hidden="true">
+              <svg viewBox="0 0 280 280" fill="none" stroke="currentColor" stroke-width="0.72">
+                <circle cx="140" cy="140" r="108" stroke-opacity="0.68" />
+                <circle cx="140" cy="140" r="78" stroke-dasharray="1 4" />
+                <circle cx="140" cy="140" r="46" />
+                <path d="M24 140 Q58 76, 92 140 T160 140 T228 140 T256 116" stroke-width="1.05" />
+                <path d="M24 152 Q64 206, 104 152 T184 152 T256 164" stroke-opacity="0.52" />
+                <line x1="140" y1="22" x2="140" y2="258" stroke-opacity="0.34" />
+              </svg>
+            </div>
+            <span class="slab-glyph" aria-hidden="true">Mu</span>
+          </div>
+          <div class="slab-foot">
+            <div class="slab-copy">
+              <span class="slab-title">Music</span>
+              <span class="slab-desc">音乐</span>
+            </div>
+            <span class="pending">筹备中</span>
+          </div>
+        </article>
+      </div>
+
+      <div class="gallery-col col-2">
+        <article
+          class="slab slab-research"
+          data-id="research"
+          data-parallax="0.03"
+        >
+          <div class="slab-stage">
+            <div class="slab-wm" aria-hidden="true">
+              <svg viewBox="0 0 280 280" fill="none" stroke="currentColor" stroke-width="0.72">
+                <circle cx="118" cy="148" r="96" stroke-dasharray="3 5" stroke-opacity="0.68" />
+                <circle cx="176" cy="108" r="68" stroke-dasharray="2 4" stroke-opacity="0.48" />
+                <path d="M96 244 C94 176, 152 152, 166 108 C178 72, 198 54, 226 42" stroke-width="1.15" />
+                <path d="M84 244 C82 174, 140 148, 156 104 C168 68, 190 48, 220 36" stroke-opacity="0.54" />
+                <line x1="126" y1="154" x2="188" y2="180" />
+                <line x1="154" y1="112" x2="210" y2="82" />
+                <circle cx="158" cy="126" r="10" />
+                <circle cx="158" cy="126" r="2.2" fill="currentColor" />
+                <line x1="56" y1="244" x2="148" y2="244" />
+              </svg>
+            </div>
+            <span class="slab-glyph" aria-hidden="true">Re</span>
+          </div>
+          <div class="slab-foot">
+            <div class="slab-copy">
+              <span class="slab-title">Research</span>
+              <span class="slab-desc">连续体机器人研究</span>
+            </div>
+            <span class="pending">筹备中</span>
+          </div>
+        </article>
+
+        <article
+          class="slab slab-tools"
+          data-id="tools"
+          data-parallax="-0.06"
+        >
+          <div class="slab-stage">
+            <div class="slab-wm" aria-hidden="true">
+              <svg viewBox="0 0 280 280" fill="none" stroke="currentColor" stroke-width="0.72">
+                <rect x="64" y="64" width="152" height="152" />
+                <rect x="94" y="94" width="92" height="92" stroke-dasharray="2 4" />
+                <line x1="140" y1="30" x2="140" y2="250" stroke-opacity="0.52" />
+                <line x1="30" y1="140" x2="250" y2="140" stroke-opacity="0.52" />
+                <polygon points="140,46 234,140 140,234 46,140" stroke-opacity="0.54" />
+                <circle cx="140" cy="140" r="18" />
+                <circle cx="140" cy="140" r="2.5" fill="currentColor" />
+              </svg>
+            </div>
+            <span class="slab-glyph" aria-hidden="true">To</span>
+          </div>
+          <div class="slab-foot">
+            <div class="slab-copy">
+              <span class="slab-title">Tools</span>
+              <span class="slab-desc">个人工具</span>
+            </div>
+            <span class="pending">筹备中</span>
+          </div>
+        </article>
+      </div>
+
+      <div class="gallery-col col-3">
+        <article
+          class="slab slab-notes"
+          data-id="notes"
+          data-parallax="-0.075"
+        >
+          <div class="slab-stage">
+            <div class="slab-wm" aria-hidden="true">
+              <svg viewBox="0 0 280 340" fill="none" stroke="currentColor" stroke-width="0.72">
+                <line x1="48" y1="42" x2="232" y2="42" />
+                <line x1="48" y1="88" x2="232" y2="88" stroke-opacity="0.52" />
+                <line x1="48" y1="134" x2="232" y2="134" stroke-opacity="0.52" />
+                <line x1="48" y1="180" x2="232" y2="180" stroke-opacity="0.52" />
+                <line x1="48" y1="226" x2="232" y2="226" stroke-opacity="0.52" />
+                <line x1="48" y1="272" x2="232" y2="272" stroke-opacity="0.52" />
+                <line x1="48" y1="312" x2="232" y2="312" />
+                <line x1="78" y1="24" x2="78" y2="326" stroke-dasharray="2 5" />
+                <polyline points="92,102 152,158 198,118 174,234 114,256" stroke-width="1.05" />
+                <circle cx="92" cy="102" r="3" fill="currentColor" />
+                <circle cx="152" cy="158" r="3" />
+                <circle cx="198" cy="118" r="3" fill="currentColor" />
+                <circle cx="174" cy="234" r="3" />
+                <circle cx="114" cy="256" r="3" fill="currentColor" />
+              </svg>
+            </div>
+            <span class="slab-glyph" aria-hidden="true">No</span>
+          </div>
+          <div class="slab-foot">
+            <div class="slab-copy">
+              <span class="slab-title">Notes</span>
+              <span class="slab-desc">个人知识库</span>
+            </div>
+            <span class="pending">筹备中</span>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" role="contentinfo">
+    <div class="footer-beian">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">陕ICP备2026039227号-1</a>
+    </div>
+
+  </footer>
+
+
+  <script src="vendor/three.min.js"></script>
+  <script src="robot.js"></script>
+  <script src="home.js"></script>
+</body>
+</html>
