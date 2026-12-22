@@ -78,3 +78,44 @@ Codex 与 Antigravity (AGY) 在完成开发与发布里程碑时必须严格遵�
 
 - 生产服务器以单进程模式运行 `node server/main.mjs`，前置 Nginx 反向代理（服务端配置 `trust proxy` = `loopback`）。
 - 测试用的临时数据目录必须与生产环境持久化的 `ROUTEMAP_DATA` 目录严格隔离，不得混用。
+
+---
+
+## 8. AGY 接手「个人工具小站」主页（2026-12-22 交接）
+
+### 网址与范围
+
+| 地址 | 交接时状态 | 主页任务 |
+| --- | --- | --- |
+| [hzsun.top](https://hzsun.top/) | 已解析，尚无主页 | 建设公开、免登录的「个人工具小站」，作为个人项目入口 |
+| [www.hzsun.top](https://www.hzsun.top/) | 已解析，尚未配置跳转 | HTTP 和 HTTPS 均永久跳转至根域名 HTTPS，保留路径与查询参数 |
+| [map.hzsun.top](https://map.hzsun.top/) | RouteMap Studio 已上线 | 主页提供「旅行地图」入口，直接链接正式地址，标明登录使用、注册需邀请 |
+
+- 主页应让访客直接看到站名、用途和可用工具。旅行地图支持规划行程、编辑路线和多人协作。不要展示真实行程、用户信息或邀请链接。
+- 博客、科研项目、音乐工具等仅是讨论过的扩展方向，尚未上线。不要为它们创建解析或放置失效入口。视觉风格、个人署名和技术选型尚未指定。
+- 建议用独立目录维护静态主页，由 Nginx 直接提供服务。地图仍使用自己的登录页和工作台，保留管理员生成、7 天有效、单次使用的注册邀请机制。
+
+### 备案与材料
+
+- **已完成 ICP 备案**。网站名称为「个人工具小站」，主域名为 `hzsun.top`，通过日期为 2026-12-22。首页底部居中展示可点击的 [陕ICP备2026039227号-1](https://beian.miit.gov.cn/)，保留末尾的 `-1`。公开访问即可看到。地图登录页已有实现，见 [CoverShowcase.tsx](route-map-studio/src/components/CoverShowcase.tsx)。
+- **公安联网备案待站主继续办理**。已绑定数据码，尚未确认审核通过。主页上线并验证后，主域名填 `hzsun.top`，网站访问地址可填 `https://hzsun.top/`。地图于 2026-12-22 开通，按开通后 30 日内提交安排，不因新增主页重新起算。由站主核对信息并提交，AGY 负责网页展示。
+- 审核通过前不要虚构公安编号或展示空备案链接。通过后由站主从[全国互联网安全管理服务平台](https://beian.mps.gov.cn/)取得公安备案号、图标和官方 HTML 链接，按平台要求在 30 日内补到主页和地图首页底部，与 ICP 链接并列。
+- **材料去哪里取**。在[腾讯云域名注册](https://console.cloud.tencent.com/domain)找到 `hzsun.top` → 更多 → 下载域名证书。注册邮件记录有效期为 2026-12-17 至 2027-12-17，以最新域名证书为准。上传域名所有权证书图片，截图要求 PNG/JPG/JPEG、不超过 5 MB。域名注册商按证书填写，勿用 HTTPS 证书替代。
+- **接入信息**。腾讯云计算（北京）有限责任公司，北京市市辖区海淀区，接入方式按腾讯云指引选择「租赁虚拟空间」，服务电话 `4009100100`。实际 IP 见下表。联系方式、域名实名和接入信息需保持真实有效，变更时及时更新。
+- 同一主体、同一腾讯云接入下，已备案主域名的子域名一般无需重复申请 ICP。公安备案按实际网站及属地要求办理，独立站点或更换接入商时重新核对。不要把一次备案视为对未来所有业务的许可。
+- **仅存公开信息**。公安数据码从[我的备案](https://console.cloud.tencent.com/beian/manage)查看。身份证件、手机号、数据码、域名证书原件、含个人信息的截图、账号凭据、邀请令牌及私钥均不得放进仓库或主页公开目录。
+
+### 部署边界与验收
+
+| 项目 | 交接时已核对的信息 |
+| --- | --- |
+| [DNSPod 解析](https://console.cloud.tencent.com/cns) | `@`、`www`、`map` 均为默认线路 A 记录，指向 `62.234.74.205`，TTL 600 秒 |
+| [腾讯云轻量服务器](https://console.cloud.tencent.com/lighthouse/instance) | 北京，Ubuntu 24.04，TCP 80/443 已放行。沿用已核验的 SSH 连接，不需要新增公网端口 |
+| 地图服务 | `routemap-studio.service`，`v2.12.0-cloud.1`，Nginx 代理到 `127.0.0.1:5180`，保留 `/live` WebSocket 和 `/api/`。详见 [CHANGELOG](CHANGELOG.md) |
+| HTTPS | 地图已有独立证书和 Certbot 续期定时器。保留 `/etc/nginx/sites-available/map`、默认拒绝规则及地图验证目录 `/var/www/map-acme` |
+
+1. 部署前核实当前 DNS、Nginx 和证书状态。为主页单独配置站点和静态目录，申请同时覆盖 `hzsun.top`、`www.hzsun.top` 的证书并配置自动续期。不要覆盖地图证书、应用发布目录或数据库。
+2. 保留旧配置和版本以便回滚。先执行 `sudo nginx -t`，通过后再执行 `sudo systemctl reload nginx`。仅部署静态主页无需停地图服务。
+3. 验收桌面和手机布局、首页 HTTPS 200、HTTP 跳转、www 跳转、证书域名、备案链接及旅行地图入口。复查地图登录页可达、无邀请注册返回 403、匿名访问项目返回 401、`/live` 可升级连接。按第 3、4、6 节记录验证与发布结果。
+
+**官方指引**：[ICP 子域名规则](https://cloud.tencent.com/document/api/243/19630) · [备案专项核查](https://cloud.tencent.com/document/product/243/76766) · [备案号悬挂](https://cloud.tencent.com/document/product/243/61412) · [域名证书下载](https://cloud.tencent.com/document/api/242/3647) · [公安备案数据码](https://cloud.tencent.com/document/product/243/120137) · [公安备案填写流程](https://cloud.tencent.com/document/api/243/19142) · [公安备案常见问题](https://cloud.tencent.com/document/product/243/19616)
