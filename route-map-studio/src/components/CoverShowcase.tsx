@@ -592,7 +592,9 @@ function normalizeCoverNodes(resource: CoverResource): CoverResource {
 export default function CoverShowcase({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [theme, , toggleTheme] = useUiTheme();
   const [cover, setCover] = useState(FALLBACK_COVER);
-  const [signup, setSignup] = useState(false);
+  const invite = new URLSearchParams(location.hash.slice(1)).get('invite');
+  const canSignup = !!invite || document.body.hasAttribute('data-open-registration');
+  const [signup, setSignup] = useState(!!invite);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const dark = theme === 'dark';
@@ -616,8 +618,9 @@ export default function CoverShowcase({ onAuthenticated }: { onAuthenticated: ()
     setBusy(true);
     try {
       const { token } = await api<{ token: string }>(signup ? '/register' : '/login', {
-        username: String(data.get('username')).trim(), password: data.get('password'),
+        username: String(data.get('username')).trim(), password: data.get('password'), invite: signup ? invite : undefined,
       });
+      if (invite) history.replaceState(null, '', location.pathname + location.search);
       setToken(token);
       onAuthenticated();
     } catch (err) {
@@ -657,7 +660,7 @@ export default function CoverShowcase({ onAuthenticated }: { onAuthenticated: ()
             </p>
           </div>
 
-          <div className="mb-5 grid grid-cols-2 gap-1 rounded-md bg-[var(--ui-surface-2)] p-1" aria-label="账号操作">
+          {canSignup && <div className="mb-5 grid grid-cols-2 gap-1 rounded-md bg-[var(--ui-surface-2)] p-1" aria-label="账号操作">
             {[false, true].map(mode => <button key={String(mode)} type="button" aria-pressed={signup === mode}
               disabled={busy} onClick={() => { setSignup(mode); setError(''); }}
               className={`inline-flex h-9 items-center justify-center rounded-md px-3 text-sm font-medium leading-5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-primary)] disabled:opacity-50 motion-reduce:transition-none ${signup === mode
@@ -665,7 +668,7 @@ export default function CoverShowcase({ onAuthenticated }: { onAuthenticated: ()
                 : 'text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]'}`}>
               {mode ? '创建账号' : '登录工作台'}
             </button>)}
-          </div>
+          </div>}
 
           <form onSubmit={authenticate} className="grid gap-4">
             <label className="block text-sm font-medium leading-5">用户名
@@ -684,7 +687,7 @@ export default function CoverShowcase({ onAuthenticated }: { onAuthenticated: ()
               <ArrowRight size={16} strokeWidth={1.7} aria-hidden="true" />
             </button>
           </form>
-          {signup && <p className="mt-4 text-[13px] leading-[18px] tabular-nums text-[var(--ui-text-muted)]">新账号含 2.0 GB 云端空间</p>}
+          {!canSignup && <p className="mt-4 text-[13px] leading-[18px] tabular-nums text-[var(--ui-text-muted)]">新用户请使用管理员发来的邀请链接注册。</p>}
         </div>
       </section>
 
@@ -709,6 +712,10 @@ export default function CoverShowcase({ onAuthenticated }: { onAuthenticated: ()
             <span className="whitespace-nowrap tabular-nums">{cover.coords_label}</span>
           </div>
         </div>
+        {location.hostname === 'map.hzsun.top' && <a href="https://beian.miit.gov.cn/" target="_blank"
+          rel="noreferrer" className="mt-2 block text-center text-xs text-[var(--ui-text-muted)] hover:underline">
+          陕ICP备2026039227号-1
+        </a>}
       </footer>
     </div>
   </main>;

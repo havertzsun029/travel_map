@@ -22,6 +22,7 @@ const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const derive = promisify(scrypt);
 const digest = token => createHash('sha256').update(token).digest('hex');
 const username = z.string().trim().toLowerCase().regex(/^[\p{L}\p{N}_.-]{2,32}$/u);
+const openRegistration = process.env.ROUTEMAP_REGISTRATION === 'open';
 const credentials = z.object({ username, password: z.string().min(8).max(128) });
 const revision = z.int().positive();
 const adminUsernames = (process.env.ADMIN_USERNAMES ?? '').split(',').map(name => name.trim().toLowerCase()).filter(Boolean);
@@ -166,7 +167,14 @@ app.use('/api', (req, res, next) => {
 });
 app.use('/api', express.json({ limit: '10mb' }));
 const attempts = new Map();
-app.post(['/api/register','/api/login'], async (req, res) => {
+app.post('/api/register', (req, res) => authenticateAccount(req, res, true));
+app.post('/api/login', (req, res) => authenticateAccount(req, res, false));
+
+async function authenticateAccount(req, res, register) {
+  const invite = req.body?.invite;
+  if (register && !openRegistration) {
+    requireThat(typeof invite === 'string' && /^[a-f0-9]{64}$/.test(invite), 403, '请通过管理员提供的邀请链接注册');
+  }
   const parsed = credentials.safeParse(req.body);
   requireThat(parsed.success, 400, '用户名为 2–32 位字母、汉字、数字或 _.-，密码为 8–128 位');
   const input = parsed.data;
@@ -177,7 +185,6 @@ app.post(['/api/register','/api/login'], async (req, res) => {
     attempts.set(key, bucket);
   }
   requireThat(++bucket.count <= 30, 429, '请求频繁，请稍后重试');
-  const register = req.path === '/api/register';
   const account = await one(db, 'SELECT * FROM accounts WHERE username=$1', [input.username]);
   const salt = account?.password_hash.split(':')[0] ?? randomBytes(16).toString('hex');
   const hash = await derive(input.password, salt, 64);
@@ -187,9 +194,15 @@ app.post(['/api/register','/api/login'], async (req, res) => {
     let currentRole;
     if (register) {
       await tx.query('LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE');
+      if (!openRegistration) {
+        const redeemed = await one(tx, `DELETE FROM signup_invites WHERE digest=$1 AND expires_at>now()
+          AND issuer IN (SELECT id FROM accounts WHERE role='admin') RETURNING issuer`, [digest(invite)]);
+        requireThat(redeemed, 403, '邀请链接无效、已使用或已过期，请联系管理员');
+        requireThat(!adminUsernames.includes(input.username), 409, '用户名已被保留');
+      }
       requireThat(!await one(tx, 'SELECT id FROM accounts WHERE username=$1', [input.username]), 409, '用户名已被使用');
       const admin = adminUsernames.length === 0 && await one(tx, "SELECT id FROM accounts WHERE role='admin' LIMIT 1");
-      currentRole = adminUsernames.includes(input.username) || (!adminUsernames.length && !admin) ? 'admin' : 'user';
+      currentRole = openRegistration && (adminUsernames.includes(input.username) || (!adminUsernames.length && !admin)) ? 'admin' : 'user';
       await tx.query('INSERT INTO accounts (id,username,password_hash,role,storage_quota_bytes) VALUES ($1,$2,$3,$4,$5)',
         [id, input.username, salt + ':' + hash.toString('hex'), currentRole, await getDefaultQuota(tx)]);
     } else {
@@ -205,7 +218,7 @@ app.post(['/api/register','/api/login'], async (req, res) => {
     return currentRole;
   });
   res.json({ token, username: input.username, role });
-});
+}
 
 const coverTileBase = '/api/cover/tiles';
 app.get('/api/cover', async (_req, res) => {
@@ -324,6 +337,12 @@ function requireAdmin(req, res, next) {
   next();
 }
 app.use('/api/admin', requireAdmin);
+app.post('/api/admin/signup-invites', async (req, res) => {
+  const invite = randomBytes(32).toString('hex');
+  await db.query('DELETE FROM signup_invites WHERE expires_at<=now()');
+  await db.query("INSERT INTO signup_invites VALUES ($1,$2,now()+interval '7 days')", [digest(invite), req.user.id]);
+  res.json({ invite });
+});
 app.get('/api/admin/users', async (_req, res) => {
   const { rows } = await db.query('SELECT id,username,role,created_at FROM accounts ORDER BY username');
   const users = [];
@@ -1514,7 +1533,7 @@ app.use((err, req, res, next) => {
 });
 app.get(['/', '/index.html'], async (req, res) => {
   const html = await readFile(dist + 'index.html', 'utf8');
-  res.set('Cache-Control', 'no-store').type('html').send(html.replace('<body ', '<body data-cloud '));
+  res.set('Cache-Control', 'no-store').type('html').send(html.replace('<body ', openRegistration ? '<body data-cloud data-open-registration ' : '<body data-cloud '));
 });
 app.use(express.static(dist));
 

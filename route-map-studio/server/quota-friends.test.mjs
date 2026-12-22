@@ -45,7 +45,7 @@ async function fixture(t, { admins = '', tileBytes = 0 } = {}) {
   mockOrigin = `http://127.0.0.1:${mock.address().port}`;
   async function start(names = admins) {
     child = fork(new URL('./main.mjs', import.meta.url), [], {
-      env: { ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, PORT: '0',
+      env: { ...process.env, DATABASE_URL: '', ROUTEMAP_REGISTRATION: 'open', ROUTEMAP_DATA: dir, PORT: '0',
         ROUTEMAP_TILE_CACHE: join(dir, 'tile-cache'), ADMIN_USERNAMES: names, OPENFREEMAP_ORIGIN: mockOrigin },
     });
     const [port] = await Promise.race([

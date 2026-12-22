@@ -27,7 +27,7 @@ async function fixture(t, warm = false) {
   const mockOrigin = `http://127.0.0.1:${mock.address().port}`;
   const child = fork(new URL('./main.mjs', import.meta.url), [], {
     env: {
-      ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, ROUTEMAP_TILE_CACHE: cache, PORT: '0',
+      ...process.env, DATABASE_URL: '', ROUTEMAP_REGISTRATION: 'open', ROUTEMAP_DATA: dir, ROUTEMAP_TILE_CACHE: cache, PORT: '0',
       OPENFREEMAP_ORIGIN: mockOrigin, ROUTEMAP_SKIP_COVER_WARM: warm ? '0' : '1',
     },
   });

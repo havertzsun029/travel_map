@@ -84,7 +84,7 @@ async function startServer(openfreemapOrigin, dataDir) {
       ...process.env,
       DATABASE_URL: '',
       PORT: '0',
-      ROUTEMAP_DATA: dataDir,
+      ROUTEMAP_REGISTRATION: 'open', ROUTEMAP_DATA: dataDir,
       ROUTEMAP_TILE_CACHE: join(dataDir, 'tile-cache'),
       ROUTEMAP_SKIP_COVER_WARM: '1',
       OPENFREEMAP_ORIGIN: openfreemapOrigin,

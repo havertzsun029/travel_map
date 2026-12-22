@@ -141,7 +141,7 @@ test('footprints: private selection, revision checks, new routes, invalidation, 
   });
   child = fork(new URL('./main.mjs', import.meta.url), [], {
     env: {
-      ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, PORT: '0',
+      ...process.env, DATABASE_URL: '', ROUTEMAP_REGISTRATION: 'open', ROUTEMAP_DATA: dir, PORT: '0',
       OPENFREEMAP_ORIGIN: 'http://127.0.0.1:1', ROUTEMAP_SKIP_COVER_WARM: '1',
     },
   });

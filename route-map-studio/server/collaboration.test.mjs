@@ -16,7 +16,7 @@ test('accounts, private trips, shared edits, conflict protection and revocation'
   let origin;
   async function start() {
     child = fork(new URL('./main.mjs', import.meta.url), [], {
-      env: { ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, PORT: '0' },
+      env: { ...process.env, DATABASE_URL: '', ROUTEMAP_REGISTRATION: 'open', ROUTEMAP_DATA: dir, PORT: '0' },
     });
     const [port] = await Promise.race([
       once(child, 'message'),
@@ -198,7 +198,7 @@ test('tile proxy, RAM-only browsing cache, project persistence, and orphan GC', 
   mockOrigin = 'http://127.0.0.1:' + mockServer.address().port;
 
   const child = fork(new URL('./main.mjs', import.meta.url), [], {
-    env: { ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, OPENFREEMAP_ORIGIN: mockOrigin, PORT: '0' },
+    env: { ...process.env, DATABASE_URL: '', ROUTEMAP_REGISTRATION: 'open', ROUTEMAP_DATA: dir, OPENFREEMAP_ORIGIN: mockOrigin, PORT: '0' },
   });
   t.after(async () => {
     if (child.exitCode === null && !child.signalCode) {

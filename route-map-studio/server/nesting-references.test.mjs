@@ -30,7 +30,7 @@ test('cloud nesting, inheritance, references, owner-only management and delete g
   const dir = await mkdtemp(join(tmpdir(), 'routemap-nesting-'));
   const child = fork(new URL('./main.mjs', import.meta.url), [], {
     env: {
-      ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, PORT: '0', OPENFREEMAP_ORIGIN: 'http://127.0.0.1:1',
+      ...process.env, DATABASE_URL: '', ROUTEMAP_REGISTRATION: 'open', ROUTEMAP_DATA: dir, PORT: '0', OPENFREEMAP_ORIGIN: 'http://127.0.0.1:1',
       ROUTEMAP_SKIP_COVER_WARM: '1',
     },
   });
@@ -360,7 +360,7 @@ test('complete project save modes, clocks, style/viewport ownership and legacy c
   const dir = await mkdtemp(join(tmpdir(), 'routemap-save-'));
   const child = fork(new URL('./main.mjs', import.meta.url), [], {
     env: {
-      ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, PORT: '0', OPENFREEMAP_ORIGIN: 'http://127.0.0.1:1',
+      ...process.env, DATABASE_URL: '', ROUTEMAP_REGISTRATION: 'open', ROUTEMAP_DATA: dir, PORT: '0', OPENFREEMAP_ORIGIN: 'http://127.0.0.1:1',
       ROUTEMAP_SKIP_COVER_WARM: '1',
     },
   });
@@ -519,7 +519,7 @@ test('anchored child projects: direct-parent nodes, owner-only updates, dangling
   const dir = await mkdtemp(join(tmpdir(), 'routemap-anchor-'));
   const child = fork(new URL('./main.mjs', import.meta.url), [], {
     env: {
-      ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, PORT: '0', OPENFREEMAP_ORIGIN: 'http://127.0.0.1:1',
+      ...process.env, DATABASE_URL: '', ROUTEMAP_REGISTRATION: 'open', ROUTEMAP_DATA: dir, PORT: '0', OPENFREEMAP_ORIGIN: 'http://127.0.0.1:1',
       ROUTEMAP_SKIP_COVER_WARM: '1',
     },
   });

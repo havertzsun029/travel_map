@@ -31,10 +31,10 @@ async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'routemap-library-'));
   let child;
   let origin;
-  async function start() {
+  async function start(mode = 'open') {
     child = fork(new URL('./main.mjs', import.meta.url), [], {
       env: {
-        ...process.env, DATABASE_URL: '', ROUTEMAP_DATA: dir, PORT: '0',
+        ...process.env, DATABASE_URL: '', ROUTEMAP_REGISTRATION: mode, ROUTEMAP_DATA: dir, PORT: '0',
         ROUTEMAP_TILE_CACHE: join(dir, 'tile-cache'), ADMIN_USERNAMES: '',
         OPENFREEMAP_ORIGIN: 'http://127.0.0.1:1', ROUTEMAP_SKIP_COVER_WARM: '1',
       },
@@ -79,6 +79,28 @@ async function fixture(t) {
     ws: () => origin.replace('http:', 'ws:') + '/live',
   };
 }
+
+test('invite-only registration rejects bypasses and consumes links atomically', async t => {
+  const f = await fixture(t);
+  const credentials = { username: 'creator', password: randomUUID() };
+  const admin = await f.request('', '/register', credentials);
+  await f.stop();
+  await f.start('invite');
+  const guest = { username: 'guest', password: randomUUID() };
+  await f.request('', '/login', credentials);
+  await f.request('', '/register', guest, 403);
+  await f.request('', '/REGISTER/', guest, 403);
+  await f.request('', '/register', { ...guest, invite: 'a'.repeat(64) }, 403);
+  await f.request('', '/admin/signup-invites', {}, 401);
+  const { invite } = await f.request(admin, '/admin/signup-invites', {});
+  await f.request('', '/register', { ...credentials, invite }, 409);
+  const results = await Promise.all(['guest', 'guest2'].map(username =>
+    f.request('', '/register', { ...guest, username, invite }, [200, 403])));
+  const users = results.filter(result => result.token);
+  assert.equal(users.length, 1);
+  assert.equal(users[0].role, 'user');
+  await f.request(users[0], '/admin/signup-invites', {}, 403);
+});
 
 function nextRefresh(socket, timeout = 6000) {
   return once(socket, 'message', { signal: AbortSignal.timeout(timeout) }).then(([data]) => {

@@ -24,6 +24,10 @@ const schema = `
   );
   CREATE INDEX IF NOT EXISTS friendships_addressee_idx ON friendships (addressee, status);
   CREATE INDEX IF NOT EXISTS friendships_requester_idx ON friendships (requester, status);
+  CREATE TABLE IF NOT EXISTS signup_invites (
+    digest text PRIMARY KEY, issuer uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS sessions (
     digest text PRIMARY KEY, account uuid NOT NULL REFERENCES accounts, expires_at timestamptz NOT NULL
   );
