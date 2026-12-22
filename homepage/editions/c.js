@@ -16,9 +16,8 @@
       var THREE = window.THREE;
       var IR = window.IndustrialRobot;
 
-      var FRONT_HINGE_Z = 0.46;
-      var REAR_HINGE_Z = -0.54;
-      var BENCH_WIDTH = 3.2;
+      var GRID_ORIGIN_Z = 0.2;
+      var BENCH_WIDTH = 5.6;
       var BENCH_Z_FRONT = 0.85;
       var BENCH_Z_CURVE_START = -1.05;
       var CURVE_RADIUS = 0.62;
@@ -128,11 +127,9 @@
         for (i = 0; i <= segFlat; i++) {
           var tf = i / segFlat;
           var zf = IR.lerp(BENCH_Z_FRONT, BENCH_Z_CURVE_START, tf);
-          // Exact arc-length coordinate anchored so s = 0.00 sits EXACTLY at FRONT_HINGE_Z (+0.46)
-          // and s = 1.00 sits EXACTLY at REAR_HINGE_Z (-0.54)
-          profile.push({ y: 0.0, z: zf, s: FRONT_HINGE_Z - zf });
+          profile.push({ y: 0.0, z: zf, s: GRID_ORIGIN_Z - zf });
         }
-        var sCurveStart = FRONT_HINGE_Z - BENCH_Z_CURVE_START; // 1.51
+        var sCurveStart = GRID_ORIGIN_Z - BENCH_Z_CURVE_START;
         for (i = 1; i <= segCurve; i++) {
           var tc = i / segCurve;
           var ang = tc * Math.PI * 0.5;
@@ -187,8 +184,7 @@
             uBenchHalfW: { value: BENCH_WIDTH * 0.5 },
             uFrontZ: { value: BENCH_Z_FRONT },
             uWallTopY: { value: WALL_TOP_Y },
-            uFrontHingePulse: { value: 0.44 },
-            uRearHingePulse: { value: 0.38 }
+            uTravel: { value: 0 }
           },
           vertexShader: [
             'varying vec2 vGrid;',
@@ -206,8 +202,7 @@
             'uniform float uBenchHalfW;',
             'uniform float uFrontZ;',
             'uniform float uWallTopY;',
-            'uniform float uFrontHingePulse;',
-            'uniform float uRearHingePulse;',
+            'uniform float uTravel;',
             'varying vec2 vGrid;',
             'varying vec3 vWorldPos;',
             '',
@@ -218,30 +213,16 @@
             '  return 1.0 - smoothstep(0.0, widthPx, d);',
             '}',
             '',
-            'float datumLine(float coord, float targetVal, float widthPx) {',
-            '  float fw = max(fwidth(coord), 1e-5);',
-            '  float d = abs(coord - targetVal) / fw;',
-            '  return 1.0 - smoothstep(0.0, widthPx, d);',
-            '}',
-            '',
             'void main() {',
             '  float minorX = gridLine(vGrid.x, uMinorPitch, 1.15);',
-            '  float minorZ = gridLine(vGrid.y, uMinorPitch, 1.15);',
+            '  float minorZ = gridLine(vGrid.y + uTravel, uMinorPitch, 1.15);',
             '  float minor = max(minorX, minorZ);',
             '',
             '  float majorX = gridLine(vGrid.x, uMajorPitch, 1.25);',
-            '  float majorZ = gridLine(vGrid.y, uMajorPitch, 1.25);',
+            '  float majorZ = gridLine(vGrid.y + uTravel, uMajorPitch, 1.25);',
             '  float major = max(majorX, majorZ);',
             '',
-            '  // Exact front (s = 0.0 -> z = +0.46) and rear (s = 1.0 -> z = -0.54) hinge lines',
-            '  float hingeFront = datumLine(vGrid.y, 0.0, 1.35);',
-            '  float hingeRear = datumLine(vGrid.y, 1.0, 1.35);',
-            '',
-            '  float alpha = minor * 0.13;',
-            '  alpha = max(alpha, major * 0.25);',
-            '  alpha = max(alpha, hingeFront * uFrontHingePulse);',
-            '  alpha = max(alpha, hingeRear * uRearHingePulse);',
-            '',
+            '  float alpha = max(minor * 0.15, major * 0.32);',
             '  // Subtle smooth perimeter fade (every smoothstep strictly edge0 < edge1)',
             '  float edgeX = 1.0 - smoothstep(uBenchHalfW * 0.68, uBenchHalfW * 0.99, abs(vWorldPos.x));',
             '  float edgeFront = 1.0 - smoothstep(uFrontZ - 0.14, uFrontZ, vWorldPos.z);',
@@ -593,88 +574,23 @@
       // 5 Hinged Origami Grid-Fold Entries
       // -----------------------------------------------------------------------
 
+      // A leaf travels three major grid cells per step. Its hinge and the grid
+      // share one distance coordinate, including when the user reverses direction.
       var PANEL_SPECS = [
-        {
-          id: 'travel',
-          hinge: 'front',
-          hingeZ: FRONT_HINGE_Z,
-          x: 0.46,
-          w: 0.58,
-          h: 0.36,
-          baseY: 0.0,
-          solid: false,
-          liftEps: 0.0008,
-          side: 'front',
-          // Scroll timeline keyframes [scrollP, foldFactor] (0 = flat on floor, 1 = crisp 90 deg vertical)
-          keys: [[0.00, 1.00], [0.36, 1.00], [0.62, 0.00], [1.00, 0.00]]
-        },
-        {
-          id: 'notes',
-          hinge: 'front',
-          hingeZ: FRONT_HINGE_Z,
-          x: -0.52,
-          w: 0.42,
-          h: 0.38,
-          baseY: 0.0,
-          solid: false,
-          liftEps: 0.0006,
-          side: 'front',
-          // At scroll=0: ~52 deg half-unfolded; cleanly below elevated rear Research sheet
-          keys: [[0.00, 0.58], [0.24, 1.00], [0.62, 1.00], [0.84, 0.00], [1.00, 0.00]]
-        },
-        {
-          id: 'tools',
-          hinge: 'front',
-          hingeZ: FRONT_HINGE_Z,
-          x: 0.46,
-          w: 0.56,
-          h: 0.28,
-          baseY: 0.0,
-          solid: false,
-          liftEps: 0.0004,
-          side: 'front',
-          // Strictly folds upright ONLY after Travel folds flat down (scroll ∈ [0.68, 1.0]) — pedestal stays 100% clear
-          keys: [[0.00, 0.00], [0.68, 0.00], [0.90, 1.00], [1.00, 1.00]]
-        },
-        {
-          id: 'research',
-          hinge: 'rear',
-          hingeZ: REAR_HINGE_Z,
-          x: -0.56,
-          w: 0.50,
-          h: 0.46,
-          baseY: 0.24,
-          solid: true,
-          liftEps: 0.0005,
-          side: 'back',
-          keys: [[0.00, 1.00], [0.46, 1.00], [0.66, 0.52], [0.88, 1.00], [1.00, 1.00]]
-        },
-        {
-          id: 'music',
-          hinge: 'rear',
-          hingeZ: REAR_HINGE_Z,
-          x: 0.56,
-          w: 0.46,
-          h: 0.46,
-          baseY: 0.24,
-          solid: true,
-          liftEps: 0.0005,
-          side: 'back',
-          keys: [[0.00, 0.72], [0.22, 1.00], [1.00, 1.00]]
-        }
+        { id: 'travel',   x:  0.60, w: 0.72, h: 0.45, solid: false },
+        { id: 'research', x: -0.60, w: 0.60, h: 0.55, solid: true },
+        { id: 'notes',    x:  0.60, w: 0.58, h: 0.52, solid: false },
+        { id: 'music',    x: -0.60, w: 0.56, h: 0.56, solid: true },
+        { id: 'tools',    x:  0.60, w: 0.72, h: 0.36, solid: false }
       ];
+      var STRIDE = 0.6;
+      var STEPS = PANEL_SPECS.length - 1;
+      var RUN = STRIDE * STEPS;
 
-      function evalKeyframes(keys, p) {
-        if (p <= keys[0][0]) return keys[0][1];
-        for (var i = 0; i < keys.length - 1; i++) {
-          var a = keys[i], b = keys[i + 1];
-          if (p >= a[0] && p <= b[0]) {
-            var span = b[0] - a[0];
-            var t = span > 1e-6 ? (p - a[0]) / span : 0;
-            return IR.lerp(a[1], b[1], IR.smoothstep(t));
-          }
-        }
-        return keys[keys.length - 1][1];
+      function openingAt(z) {
+        var unfold = IR.smoothstep(IR.clamp((z + 0.80) / 0.42, 0, 1));
+        var close = IR.smoothstep(IR.clamp((z - 0.32) / 0.38, 0, 1));
+        return unfold * (1 - close);
       }
 
       function buildFoldedPanel(spec) {
@@ -685,7 +601,7 @@
         // 1. Cutout black void slot carved right on the tabletop grid underneath the panel footprint!
         // When rotation.x = -PI/2, local (x, +h, 0) lands at world (x, 0, hingeZ - h).
         var slotGroup = new THREE.Group();
-        slotGroup.position.set(spec.x, 0.0012 + spec.liftEps * 0.25, spec.hingeZ);
+        slotGroup.position.set(spec.x, 0.0012, 0);
 
         var slotFillGeo = new THREE.PlaneGeometry(spec.w - 0.003, spec.h - 0.003);
         slotFillGeo.rotateX(-Math.PI * 0.5);
@@ -752,27 +668,8 @@
         arcLine.renderOrder = 4;
         slotGroup.add(arcLine);
 
-        // 2. Vertical architectural drafting risers (only visible on elevated rear sheets)
-        var riserGroup = new THREE.Group();
-        riserGroup.position.set(spec.x, 0.002, spec.hingeZ);
-        var riserPts = [
-          new THREE.Vector3(-hw, 0, 0), new THREE.Vector3(-hw, 1, 0),
-          new THREE.Vector3( hw, 0, 0), new THREE.Vector3( hw, 1, 0)
-        ];
-        var riserGeo = new THREE.BufferGeometry().setFromPoints(riserPts);
-        var riserMat = new THREE.LineBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0.0
-        });
-        var riserLines = new THREE.LineSegments(riserGeo, riserMat);
-        riserLines.renderOrder = 6;
-        riserGroup.add(riserLines);
-        riserGroup.visible = (spec.baseY || 0) > 0;
-
-        // 3. Pivot group positioned EXACTLY on the tabletop grid hinge line (+ elevated baseY)
         var pivot = new THREE.Group();
-        pivot.position.set(spec.x, 0.002 + spec.liftEps, spec.hingeZ);
+        pivot.position.set(spec.x, 0.002, 0);
         pivot.rotation.x = -Math.PI * 0.5;
 
         var tex = makeCardTexture(spec);
@@ -787,7 +684,7 @@
           depthWrite: spec.solid
         });
         var cardMesh = new THREE.Mesh(cardGeo, cardMat);
-        cardMesh.renderOrder = spec.hinge === 'front' ? 12 : 7;
+        cardMesh.renderOrder = 12;
         cardMesh.userData.entryId = spec.id;
         pivot.add(cardMesh);
 
@@ -824,7 +721,6 @@
         pivot.add(hoverFrame);
 
         container.add(slotGroup);
-        container.add(riserGroup);
         container.add(pivot);
         scene.add(container);
 
@@ -837,15 +733,13 @@
           slotBorderMat: slotBorderMat,
           diagMat: diagMat,
           arcMat: arcMat,
-          riserGroup: riserGroup,
-          riserMat: riserMat,
           pivot: pivot,
           cardMesh: cardMesh,
           cardMat: cardMat,
           seamMat: seamMat,
           hoverMat: hoverMat,
           tex: tex,
-          fold: evalKeyframes(spec.keys, 0),
+          fold: 0,
           hoverAmt: 0,
           scaledX: spec.x,
           scaledW: spec.w,
@@ -855,7 +749,6 @@
       }
 
       var panels = PANEL_SPECS.map(buildFoldedPanel);
-      var raycastMeshes = panels.map(function (p) { return p.cardMesh; });
 
       // -----------------------------------------------------------------------
       // Responsive Camera & Exact Horizontal Margin Fit (Desktop + 390×844)
@@ -871,38 +764,14 @@
         renderer.setSize(w, h, false);
         camera.aspect = aspect;
 
-        var xScale = 1.0;
-        var pScale = 1.0;
-
-        if (aspect < 0.85) {
-          camera.fov = 38;
-          camBasePos.set(0, 0.78, 3.15);
-          camBaseLook.set(0, 0.38, -0.04);
-          // Dynamically fit front hinge panels comfortably inside narrow mobile viewport
-          var tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
-          var halfVisFront = (camBasePos.z - FRONT_HINGE_Z) * tanHalf * aspect * 0.92;
-          // Desktop outermost front edge is Travel: 0.46 + 0.29 = 0.75
-          var fit = IR.clamp(halfVisFront / 0.75, 0.42, 0.92);
-          xScale = IR.clamp(fit * 0.86, 0.38, 0.86);
-          pScale = IR.clamp(fit * 1.16, 0.56, 0.92);
-          // Guarantee front-right Travel outer edge stays strictly inside visible frame
-          var rightTravel = 0.46 * xScale + 0.29 * pScale;
-          if (rightTravel > halfVisFront) {
-            var corr = halfVisFront / rightTravel;
-            xScale *= corr;
-            pScale *= corr;
-          }
-        } else {
-          camera.fov = 35;
-          camBasePos.set(0, 0.72, 2.40);
-          camBaseLook.set(0, 0.44, -0.04);
-          if (aspect < 1.15) {
-            var tMid = IR.clamp((aspect - 0.85) / 0.30, 0, 1);
-            xScale = IR.lerp(0.86, 1.0, tMid);
-            pScale = IR.lerp(0.88, 1.0, tMid);
-          }
-        }
-
+        var portrait = aspect < 0.85;
+        camera.fov = portrait ? 37 : 35;
+        camBasePos.set(0, portrait ? 1.20 : 1.04, portrait ? 3.1 : 2.45);
+        camBaseLook.set(0, portrait ? 0.33 : 0.36, -0.04);
+        // Fit the widest panel during the last part of the upright interval.
+        var halfWidth = (camBasePos.z - 0.46) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect;
+        var xScale = Math.min(1, halfWidth * 0.9);
+        var pScale = Math.min(1, halfWidth * 1.10);
         camera.updateProjectionMatrix();
 
         for (var i = 0; i < panels.length; i++) {
@@ -913,7 +782,6 @@
           p.pScale = pScale;
           p.pivot.position.x = p.scaledX;
           p.pivot.scale.set(pScale, pScale, 1);
-          p.riserGroup.position.x = p.scaledX;
           p.slotGroup.position.x = p.scaledX;
           p.slotGroup.scale.set(pScale, pScale, pScale);
         }
@@ -941,12 +809,12 @@
       }
 
       function onWheel(ev) {
-        if (modal && modal.isOpen()) return;
+        if (ev.ctrlKey || (modal && modal.isOpen())) return;
         ev.preventDefault();
         var dy = ev.deltaY;
         if (ev.deltaMode === 1) dy *= 28;
         else if (ev.deltaMode === 2) dy *= window.innerHeight * 0.8;
-        setScrollTarget(state.scrollTarget + dy * 0.00058);
+        setScrollTarget(state.scrollTarget + dy / (STEPS * 560));
       }
       canvas.addEventListener('wheel', onWheel, { passive: false });
 
@@ -979,8 +847,15 @@
           dragState.moved += Math.abs(dy);
           // Drag upward (negative dy) advances scroll forward
           if (dragState.moved > 4) {
-            setScrollTarget(state.scrollTarget - dy * 0.0018);
+            setScrollTarget(state.scrollTarget - dy / (STEPS * Math.min(440, window.innerHeight * 0.55)));
           }
+        }
+      });
+
+      window.addEventListener('pointercancel', function (ev) {
+        if (dragState.pointerId === ev.pointerId) {
+          dragState.active = false;
+          dragState.pointerId = null;
         }
       });
 
@@ -1017,10 +892,10 @@
           applyRobotVisible(!state.robotVisible);
         } else if (ev.key === 'ArrowDown' || ev.key === 'PageDown') {
           ev.preventDefault();
-          setScrollTarget(state.scrollTarget + 0.16);
+          setScrollTarget(state.scrollTarget + STRIDE / RUN);
         } else if (ev.key === 'ArrowUp' || ev.key === 'PageUp') {
           ev.preventDefault();
-          setScrollTarget(state.scrollTarget - 0.16);
+          setScrollTarget(state.scrollTarget - STRIDE / RUN);
         } else if (ev.key === 'Home') {
           ev.preventDefault();
           setScrollTarget(0);
@@ -1135,7 +1010,7 @@
         raycaster.setFromCamera(pointerNDC, camera);
         var active = [];
         for (var i = 0; i < panels.length; i++) {
-          if (panels[i].fold > 0.25) active.push(panels[i].cardMesh);
+          if (panels[i].fold > 0.48) active.push(panels[i].cardMesh);
         }
         if (active.length === 0) return null;
         var hits = raycaster.intersectObjects(active, false);
@@ -1167,7 +1042,10 @@
 
         // Smooth damped scroll progress
         var scrollLerp = 1.0 - Math.exp(-7.5 * dt);
-        state.scrollCurrent = IR.lerp(state.scrollCurrent, state.scrollTarget, scrollLerp);
+        var delta = (state.scrollTarget - state.scrollCurrent) * scrollLerp;
+        state.scrollCurrent += IR.clamp(delta, -dt * 0.65, dt * 0.65);
+        var travel = state.scrollCurrent * RUN;
+        gridBench.material.uniforms.uTravel.value = travel;
 
         // Update rail thumb and active stage tick
         if (railThumb && railTrack) {
@@ -1180,45 +1058,27 @@
           railTicks[rti].classList.toggle('is-active', Math.abs(state.scrollCurrent - jv) < 0.17);
         }
 
-        // Raycast raised origami panels
+        // Set world transforms before picking, even if the pointer hasn't moved.
+        for (var k = 0; k < panels.length; k++) {
+          var leaf = panels[k];
+          var z = GRID_ORIGIN_Z + travel - STRIDE * k;
+          leaf.container.position.z = z;
+          leaf.fold = openingAt(z);
+          leaf.container.visible = leaf.fold > 0.001;
+          leaf.pivot.rotation.x = -Math.PI * 0.5 * (1 - leaf.fold);
+          leaf.container.updateMatrixWorld(true);
+        }
         var pick = (modal && modal.isOpen()) ? null : pickActivePanel();
         state.hoveredId = pick ? pick.panel.spec.id : null;
         canvas.style.cursor = state.hoveredId ? 'pointer' : (dragState.active ? 'grabbing' : 'default');
 
-        // Animate all 5 origami grid-fold panels + carved cutout slots
         var activePlanes = [];
-        var frontFoldSum = 0;
-        var rearFoldSum = 0;
-
         for (var i = 0; i < panels.length; i++) {
           var p = panels[i];
-          var targetFold = evalKeyframes(p.spec.keys, state.scrollCurrent);
-          var fLerp = 1.0 - Math.exp(-10.0 * dt);
-          p.fold = IR.lerp(p.fold, targetFold, fLerp);
-
           var isHov = state.hoveredId === p.spec.id;
           p.hoverAmt = IR.lerp(p.hoverAmt, isHov ? 1.0 : 0.0, 1.0 - Math.exp(-12.0 * dt));
 
-          // Rotation math: -PI/2 (flat inside tabletop grid) -> 0 (standing crisp 90° vertical!)
-          var angle = -Math.PI * 0.5 * (1.0 - p.fold) + p.hoverAmt * 0.032;
-          p.pivot.rotation.x = angle;
-
-          // Elevated rear fold sheets telescope smoothly upward on razor-thin vertical drafting risers
-          var curBaseY = (p.spec.baseY || 0) * p.pScale * IR.smoothstep(IR.clamp(p.fold * 1.8, 0, 1));
-          p.pivot.position.y = 0.002 + p.spec.liftEps + curBaseY;
-          if (p.spec.baseY > 0) {
-            p.riserGroup.scale.set(p.pScale, Math.max(0.0001, curBaseY), 1);
-            p.riserMat.opacity = IR.clamp(p.fold * 0.55 + p.hoverAmt * 0.35, 0, 0.90);
-            p.riserGroup.visible = curBaseY > 0.004;
-          }
-
-          // Subtle opacity handling: inactive flat wireframe cards dissolve cleanly back into the grid
-          var visAlpha = p.spec.solid
-            ? IR.clamp(0.16 + p.fold * 0.84, 0, 1)
-            : IR.clamp(0.08 + p.fold * 0.92, 0, 1);
-          p.cardMat.opacity = visAlpha;
-          p.cardMesh.visible = p.fold > 0.015;
-
+          p.cardMat.opacity = IR.smoothstep(IR.clamp(p.fold * 2.25, 0, 1));
           // Carved pure-black tabletop cutout slot opens visibly underneath each lifted panel!
           var cutAmt = IR.clamp(p.fold * 1.45, 0, 1);
           p.slotFillMat.opacity = cutAmt * 0.98;
@@ -1230,32 +1090,25 @@
           p.arcMat.opacity = IR.clamp(midFold * 0.34 + p.hoverAmt * 0.28, 0, 0.72) * (p.fold > 0.02 ? 1 : 0);
 
           // Hinge seam highlight along exact grid line
-          p.seamMat.opacity = IR.clamp(0.28 + p.fold * 0.56 + p.hoverAmt * 0.25, 0, 1);
-          p.hoverMat.opacity = p.hoverAmt * 0.92;
-
-          if (p.spec.hinge === 'front') frontFoldSum = Math.max(frontFoldSum, p.fold);
-          else rearFoldSum = Math.max(rearFoldSum, p.fold);
+          p.seamMat.opacity = cutAmt * 0.88;
+          p.hoverMat.opacity = p.hoverAmt * 0.92 * cutAmt;
 
           // Register vertical clearance plane for robot collision avoidance
           if (p.fold > 0.35) {
             var effH = p.scaledH * Math.sin(IR.clamp(p.fold, 0, 1) * Math.PI * 0.5);
             activePlanes.push({
               x: p.scaledX,
-              y: 0.002 + curBaseY + effH * 0.5,
-              z: p.spec.hingeZ,
+              y: 0.002 + effH * 0.5,
+              z: p.container.position.z,
               w: p.scaledW,
               h: effH,
-              side: p.spec.side,
+              side: p.container.position.z >= 0 ? 'front' : 'back',
               halfThickness: 0.014,
               margin: 0.032,
               needleMargin: 0.022
             });
           }
         }
-
-        // Subtle pulse on exact front/rear hinge grid lines
-        gridBench.material.uniforms.uFrontHingePulse.value = 0.34 + frontFoldSum * 0.22;
-        gridBench.material.uniforms.uRearHingePulse.value = 0.28 + rearFoldSum * 0.20;
 
         // ---------------------------------------------------------------------
         // Robot 3D Target & Clearance-Protected Continuum Kinematics
@@ -1268,10 +1121,9 @@
         if (pick) {
           // Hovering a raised folded grid leaf: bend toward its real 3D face (+Z front / -Z rear)
           var pt = pick.point;
-          var isFront = pick.panel.spec.hinge === 'front';
           goalX = IR.clamp(pt.x * 0.78, -0.52, 0.52);
           goalY = IR.clamp(pt.y * 0.96 + 0.08, 0.30, 0.88);
-          goalZ = isFront ? 0.30 : -0.34;
+          goalZ = IR.clamp(pt.z * 0.68, -0.34, 0.30);
         } else if (!useAuto && pointerNDC.x <= 1.2 && pointerNDC.y <= 1.2) {
           raycaster.setFromCamera(pointerNDC, camera);
           if (raycaster.ray.intersectPlane(_freePlane, _freeHit)) {
@@ -1307,12 +1159,12 @@
         var py = (!useAuto && pointerNDC.y <= 1.2) ? pointerNDC.y : Math.cos(elapsed * 0.19) * 0.25;
         _camTarget.set(
           camBasePos.x + px * 0.045,
-          camBasePos.y + py * 0.022 + state.scrollCurrent * 0.04,
-          camBasePos.z - Math.sin(state.scrollCurrent * Math.PI) * 0.08
+          camBasePos.y + py * 0.022,
+          camBasePos.z
         );
         _camSmooth.lerp(_camTarget, 1.0 - Math.exp(-4.0 * dt));
         camera.position.copy(_camSmooth);
-        _lookTarget.set(camBaseLook.x + px * 0.02, camBaseLook.y - state.scrollCurrent * 0.02, camBaseLook.z);
+        _lookTarget.set(camBaseLook.x + px * 0.02, camBaseLook.y, camBaseLook.z);
         camera.lookAt(_lookTarget);
 
         renderer.render(scene, camera);
