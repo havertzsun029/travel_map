@@ -687,7 +687,6 @@ export default function CoverShowcase({ onAuthenticated }: { onAuthenticated: ()
               <ArrowRight size={16} strokeWidth={1.7} aria-hidden="true" />
             </button>
           </form>
-          {!canSignup && <p className="mt-4 text-[13px] leading-[18px] tabular-nums text-[var(--ui-text-muted)]">新用户请使用管理员发来的邀请链接注册。</p>}
         </div>
       </section>
 

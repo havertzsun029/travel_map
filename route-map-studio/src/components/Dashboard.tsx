@@ -551,12 +551,12 @@ function SignupInvite() {
   return <section className="rm-admin-stat">
     <div className="flex flex-wrap items-center gap-3">
       <button className="rm-button rm-button-primary rm-button-sm" disabled={busy} onClick={generate}>
-        {busy ? '生成中…' : '生成注册链接'}
+        {busy ? '生成中…' : '邀请添加用户'}
       </button>
-      <span className="rm-admin-stat-label">每条链接限注册 1 人，7 天内有效。生成新链接不会使旧链接失效。</span>
+      <span className="rm-admin-stat-label">每条链接仅限一人使用，7 天内有效。生成新链接不会使旧链接失效。</span>
     </div>
     {url && <div className="mt-2 flex items-center gap-2">
-      <input readOnly aria-label="注册链接" value={url} onFocus={e => e.target.select()}
+      <input readOnly aria-label="添加用户链接" value={url} onFocus={e => e.target.select()}
         className="min-w-0 flex-1 rounded bg-[var(--ui-surface-2)] p-2 text-sm" />
       <button className="rm-button rm-button-secondary rm-button-sm" onClick={copy}>复制链接</button>
     </div>}
@@ -597,7 +597,7 @@ function Admin({ onRefresh }: { onRefresh: DashboardProps['onRefresh'] }) {
       {!document.body.hasAttribute('data-open-registration') && <SignupInvite />}
       <div className="rm-admin-overview">
         <div className="rm-admin-stat">
-          <span className="rm-admin-stat-label">注册用户总数</span>
+          <span className="rm-admin-stat-label">用户总数</span>
           <span className="rm-admin-stat-value tabular-nums">{data.users.length}</span>
         </div>
         <div className="rm-admin-stat">

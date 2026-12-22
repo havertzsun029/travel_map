@@ -173,7 +173,7 @@ app.post('/api/login', (req, res) => authenticateAccount(req, res, false));
 async function authenticateAccount(req, res, register) {
   const invite = req.body?.invite;
   if (register && !openRegistration) {
-    requireThat(typeof invite === 'string' && /^[a-f0-9]{64}$/.test(invite), 403, '请通过管理员提供的邀请链接注册');
+    requireThat(typeof invite === 'string' && /^[a-f0-9]{64}$/.test(invite), 403, '无法创建账号');
   }
   const parsed = credentials.safeParse(req.body);
   requireThat(parsed.success, 400, '用户名为 2–32 位字母、汉字、数字或 _.-，密码为 8–128 位');
@@ -197,7 +197,7 @@ async function authenticateAccount(req, res, register) {
       if (!openRegistration) {
         const redeemed = await one(tx, `DELETE FROM signup_invites WHERE digest=$1 AND expires_at>now()
           AND issuer IN (SELECT id FROM accounts WHERE role='admin') RETURNING issuer`, [digest(invite)]);
-        requireThat(redeemed, 403, '邀请链接无效、已使用或已过期，请联系管理员');
+        requireThat(redeemed, 403, '链接无效、已使用或已过期，请联系管理员');
         requireThat(!adminUsernames.includes(input.username), 409, '用户名已被保留');
       }
       requireThat(!await one(tx, 'SELECT id FROM accounts WHERE username=$1', [input.username]), 409, '用户名已被使用');
