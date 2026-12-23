@@ -595,6 +595,21 @@ function Admin({ onRefresh }: { onRefresh: DashboardProps['onRefresh'] }) {
     {!data && !message && <p role="status" className="rm-admin-loading">正在加载用户数据…</p>}
     {data && <>
       {!document.body.hasAttribute('data-open-registration') && <SignupInvite />}
+      <form className="flex flex-wrap items-center gap-2 my-3" onSubmit={event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const fields = new FormData(form);
+        void update(async () => {
+          await api('/admin/users', { username: fields.get('username'), password: fields.get('password') });
+          form.reset();
+        });
+      }}>
+        <input className="rm-input min-w-0" name="username" aria-label="新用户名" placeholder="新用户名"
+          autoComplete="off" required minLength={2} maxLength={32} disabled={saving} />
+        <input className="rm-input min-w-0" name="password" aria-label="初始密码" placeholder="初始密码（至少 8 位）"
+          type="password" autoComplete="new-password" required minLength={8} maxLength={128} disabled={saving} />
+        <button className="rm-button rm-button-primary" disabled={saving}>新增用户</button>
+      </form>
       <div className="rm-admin-overview">
         <div className="rm-admin-stat">
           <span className="rm-admin-stat-label">用户总数</span>
@@ -634,7 +649,18 @@ function Admin({ onRefresh }: { onRefresh: DashboardProps['onRefresh'] }) {
               <td><button className="rm-button rm-button-secondary rm-button-sm" disabled={saving}
                 onClick={() => void update(() => updateUserRole(user.id, user.role === 'admin' ? 'user' : 'admin'))}>
                 {user.role === 'admin' ? '降为普通用户' : '设为管理员'}
-              </button></td>
+              </button>
+              {user.role === 'user' && <button className="rm-button rm-button-secondary rm-button-sm rm-button-danger"
+                disabled={saving} onClick={() => {
+                  if (user.project_count + user.shared_count > 0) {
+                    window.alert('该用户仍拥有项目，请先由本人备份并处理项目。');
+                    return;
+                  }
+                  const name = window.prompt(`将永久删除 @${user.username} 的账号、足迹、心愿和好友关系，撤销协作权限并退出所有设备。此操作无法撤销。请输入用户名确认删除。`);
+                  if (name === null) return;
+                  if (name !== user.username) return setMessage('用户名不匹配，已取消删除');
+                  void update(() => api(`/admin/users/${user.id}`, { username: name }, 'DELETE'));
+                }}>删除用户</button>}</td>
             </tr>)}
           </tbody>
         </table>

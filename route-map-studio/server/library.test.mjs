@@ -102,6 +102,33 @@ test('invite-only registration rejects bypasses and consumes links atomically', 
   await f.request(users[0], '/admin/signup-invites', {}, 403);
 });
 
+test('admin provisions ordinary users and deletes only confirmed accounts without owned projects', async t => {
+  const f = await fixture(t);
+  const admin = await f.register('owner');
+  const path = '/admin/users';
+  const data = { username: 'guest', password: randomUUID() };
+  const guest = await f.request(admin, path, { ...data, role: 'admin' });
+  assert.equal(guest.role, 'user');
+  assert.equal(guest.token, undefined);
+  await f.request(admin, path, data, 409);
+  const session = await f.request('', '/login', data);
+  await f.request(session, path, data, 403);
+  const remove = (actor, target, expected, username = target.username) =>
+    f.request(actor, path + '/' + target.id, { username }, expected, 'DELETE');
+  const owner = (await f.request(admin, path)).users.find(u => u.username === 'owner');
+  await remove(admin, owner, 403);
+  await remove(session, guest, 403);
+  await remove(admin, guest, 400, 'wrong');
+  const author = await f.request(admin, path, { ...data, username: 'author' });
+  const login = await f.request('', '/login', { ...data, username: 'author' });
+  await f.request(login, '/projects', projectData('Keep'));
+  await remove(admin, author, 409);
+  await remove(admin, guest, 200);
+  await f.request(session, '/projects', undefined, 401);
+  await f.request('', '/login', data, 401);
+  assert.equal((await f.request(login, '/projects')).projects.length, 1);
+});
+
 function nextRefresh(socket, timeout = 6000) {
   return once(socket, 'message', { signal: AbortSignal.timeout(timeout) }).then(([data]) => {
     assert.equal(data.toString(), 'refresh');

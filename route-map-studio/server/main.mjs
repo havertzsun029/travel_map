@@ -354,6 +354,51 @@ app.get('/api/admin/users', async (_req, res) => {
   }
   res.json({ default_quota_bytes: await getDefaultQuota(), total_used_bytes, users });
 });
+async function lockAdmin(tx, id) {
+  await tx.query('LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE');
+  const actor = await one(tx, 'SELECT role FROM accounts WHERE id=$1', [id]);
+  requireThat(actor?.role === 'admin', 403, '需要管理员权限');
+}
+
+app.post('/api/admin/users', async (req, res) => {
+  const parsed = credentials.safeParse(req.body);
+  requireThat(parsed.success, 400, '用户名为 2–32 位字母、汉字、数字或 _.-，密码为 8–128 位');
+  const { username, password } = parsed.data;
+  requireThat(!adminUsernames.includes(username), 409, '用户名已被保留');
+  const salt = randomBytes(16).toString('hex');
+  const hash = await derive(password, salt, 64);
+  const user = await db.transaction(async tx => {
+    await lockAdmin(tx, req.user.id);
+    requireThat(!await one(tx, 'SELECT id FROM accounts WHERE username=$1', [username]), 409, '用户名已被使用');
+    return one(tx, `INSERT INTO accounts (id,username,password_hash,role,storage_quota_bytes)
+      VALUES ($1,$2,$3,'user',$4) RETURNING id,username,role`,
+      [randomUUID(), username, salt + ':' + hash.toString('hex'), await getDefaultQuota(tx)]);
+  });
+  res.json(user);
+});
+
+app.delete('/api/admin/users/:id', async (req, res) => {
+  const id = z.uuid().parse(req.params.id);
+  await db.transaction(async tx => {
+    await lockAdmin(tx, req.user.id);
+    const target = await one(tx, 'SELECT username,role FROM accounts WHERE id=$1 FOR UPDATE', [id]);
+    requireThat(target, 404, '未找到该用户');
+    requireThat(id !== req.user.id && target.role !== 'admin' && !adminUsernames.includes(target.username),
+      403, '不能删除本人或管理员');
+    requireThat(req.body?.username === target.username, 400, '请准确输入要删除的用户名');
+    requireThat(!await one(tx, 'SELECT id FROM documents WHERE owner=$1 LIMIT 1', [id]),
+      409, '该用户仍拥有项目，请先由本人备份并处理项目');
+    await tx.query('DELETE FROM sessions WHERE account=$1', [id]);
+    await tx.query('DELETE FROM members WHERE account=$1', [id]);
+    await tx.query('DELETE FROM accounts WHERE id=$1', [id]);
+  });
+  for (const socket of sockets.clients) {
+    if (socket.account === id) socket.close(4001);
+    else if (socket.readyState === 1) socket.send('refresh');
+  }
+  res.json({ id });
+});
+
 app.post('/api/admin/users/:id/quota', async (req, res) => {
   const id = z.uuid().parse(req.params.id);
   const { quota_bytes } = z.object({ quota_bytes: quotaValue }).parse(req.body);
@@ -367,9 +412,7 @@ app.post('/api/admin/users/:id/role', async (req, res) => {
   const id = z.uuid().parse(req.params.id);
   const { role } = z.object({ role: z.enum(['user', 'admin']) }).parse(req.body);
   const row = await db.transaction(async tx => {
-    await tx.query('LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE');
-    const actor = await one(tx, 'SELECT role FROM accounts WHERE id=$1', [req.user.id]);
-    requireThat(actor?.role === 'admin', 403, '需要管理员权限');
+    await lockAdmin(tx, req.user.id);
     const target = await one(tx, 'SELECT role FROM accounts WHERE id=$1', [id]);
     requireThat(target, 404, '未找到该用户');
     if (role === 'user' && target.role === 'admin') {
