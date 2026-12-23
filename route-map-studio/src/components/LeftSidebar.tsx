@@ -26,6 +26,7 @@ import {
   Layers,
   Plus,
   SlidersHorizontal,
+  ListTree,
 } from 'lucide-react';
 import type {
   MapNode,
@@ -45,9 +46,11 @@ import VisitPlanner from './VisitPlanner';
 import { PlacePicker } from './PlaceChildrenPopover';
 import type { PlaceChildren } from './placeChildren';
 import '../itinerary-nav.css';
+import '../mobile-itinerary.css';
 
 export interface LeftSidebarProps {
   viewer: boolean;
+  mobile?: boolean;
   objectInspectorOpen?: boolean;
   nodes: MapNode[];
   routes: RouteEdge[];
@@ -158,8 +161,61 @@ function LinkReferenceBadge({
   );
 }
 
+type TimelineItem =
+  | { kind: 'node'; node: MapNode }
+  | { kind: 'route'; edge: RouteEdge };
+
+function buildTimeline(
+  nodes: MapNode[],
+  routes: RouteEdge[],
+  nodeMap: Map<string, MapNode>,
+  focusedDay: number | null
+) {
+  const days = new Map<number | undefined, { nodes: MapNode[]; routes: RouteEdge[] }>();
+  const getDay = (day: number | undefined) => {
+    let group = days.get(day);
+    if (!group) {
+      group = { nodes: [], routes: [] };
+      days.set(day, group);
+    }
+    return group;
+  };
+  for (const node of nodes) {
+    if (focusedDay === null || node.day === focusedDay) getDay(node.day).nodes.push(node);
+  }
+  for (const edge of routes) {
+    if (focusedDay === null || edge.day === focusedDay) getDay(edge.day).routes.push(edge);
+  }
+
+  return [...days.entries()]
+    .sort(([a], [b]) => (a ?? Infinity) - (b ?? Infinity))
+    .map(([day, group]) => {
+      const items: TimelineItem[] = [];
+      const routeStops = new Set<string>();
+      const addStop = (id: string) => {
+        const node = nodeMap.get(id);
+        if (node) {
+          items.push({ kind: 'node', node });
+          routeStops.add(id);
+        }
+      };
+      let previousStop: string | undefined;
+      for (const edge of group.routes) {
+        if (edge.fromId !== previousStop) addStop(edge.fromId);
+        items.push({ kind: 'route', edge });
+        addStop(edge.toId);
+        previousStop = edge.toId;
+      }
+      for (const node of group.nodes) {
+        if (!routeStops.has(node.id)) items.push({ kind: 'node', node });
+      }
+      return { day, items };
+    });
+}
+
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   viewer,
+  mobile = false,
   nodes,
   routes,
   selectedNodeId,
@@ -186,7 +242,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onRefetchAllRoutes,
   schedule,
 }) => {
-  const [activeTab, setActiveTab] = useState<'nodes' | 'routes' | 'visits'>('routes');
+  const [activeTab, setActiveTab] = useState<'timeline' | 'nodes' | 'routes' | 'visits'>(
+    mobile ? 'timeline' : 'routes'
+  );
+  const itineraryTab = mobile && activeTab === 'timeline';
   const [dayFilterOpen, setDayFilterOpen] = useState(false);
   const [dragRouteIdx, setDragRouteIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
@@ -196,8 +255,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const scheduleActive = Boolean(schedule) && activeTab === 'visits';
 
   useEffect(() => {
-    if (!schedule && activeTab === 'visits') setActiveTab('routes');
-  }, [schedule, activeTab]);
+    if (!schedule && activeTab === 'visits') setActiveTab(mobile ? 'timeline' : 'routes');
+  }, [schedule, activeTab, mobile]);
 
   useEffect(() => {
     if (activeTab !== 'nodes') setPlacePickerNodeId(null);
@@ -211,6 +270,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [activeTab]);
 
+  useEffect(() => {
+    if (mobile && bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [focusedDay, mobile]);
+
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const selectedNode = !viewer && selectedNodeId && !selectedNodeId.startsWith('link:') ? nodeMap.get(selectedNodeId) ?? null : null;
   const selectedRoute = !viewer && selectedRouteId && !selectedRouteId.startsWith('link:')
@@ -220,6 +283,22 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const stats = useMemo(
     () => computeTripStats(nodes, routes, daysOverride),
     [nodes, routes, daysOverride]
+  );
+  const mobileDays = useMemo(() => {
+    if (!mobile) return [];
+    const routeDays = new Map(stats.dayBreakdown.map((day) => [day.day, day.distanceKm]));
+    const days = new Set(routeDays.keys());
+    for (const node of nodes) {
+      if (node.day) days.add(node.day);
+    }
+    return [...days].sort((a, b) => a - b).map((day) => ({
+      day,
+      distanceKm: routeDays.get(day),
+    }));
+  }, [mobile, nodes, stats.dayBreakdown]);
+  const timeline = useMemo(
+    () => itineraryTab ? buildTimeline(nodes, routes, nodeMap, focusedDay) : [],
+    [itineraryTab, nodes, routes, nodeMap, focusedDay]
   );
 
   // Filter visible list items cleanly when a specific day is focused
@@ -244,7 +323,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   );
 
   const hasLocalSelection = Boolean(selectedNode || selectedRoute);
-  const showInspectShortcut = Boolean(inspectShortcut && !viewer && hasLocalSelection);
+  const showInspectShortcut = Boolean((mobile ? onInspectSelected : inspectShortcut) && !viewer && hasLocalSelection);
   const showScheduleShortcut = Boolean(!scheduleActive && selectedNode && schedule);
 
   useEffect(() => {
@@ -266,7 +345,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     <aside
       id="studio-itinerary"
       data-visit-schedule={scheduleActive ? 'true' : undefined}
-      className="rms-leftbar rms-itinerary-nav"
+      className={`rms-leftbar rms-itinerary-nav${mobile ? ' rms-mobile-itinerary' : ''}`}
     >
       {/* One-line trip summary with a compact, collapsible day filter */}
       <div className="rms-trip-summary">
@@ -293,7 +372,39 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </div>
         </dl>
 
-        {stats.dayBreakdown.length > 0 && (
+        {mobile && mobileDays.length > 0 && (
+          <div className="rms-mobile-day-list" role="group" aria-label="按天筛选">
+            <button
+              type="button"
+              aria-pressed={focusedDay === null}
+              onClick={() => onToggleFocusDay(null)}
+              className={`rms-day-chip${focusedDay === null ? ' is-active' : ''}`}
+            >
+              全部
+            </button>
+            {mobileDays.map(({ day, distanceKm }) => (
+              <button
+                key={day}
+                type="button"
+                aria-pressed={focusedDay === day}
+                onClick={() => onToggleFocusDay(focusedDay === day ? null : day)}
+                className={`rms-day-chip${focusedDay === day ? ' is-active' : ''}`}
+              >
+                {colorByDay && (
+                  <span
+                    className="rms-day-dot"
+                    style={{ background: DAY_PALETTE[(day - 1) % DAY_PALETTE.length].stroke }}
+                  />
+                )}
+                第 {day} 天
+                {distanceKm !== undefined && (
+                  <span className="rms-day-distance">{formatDistanceCompact(distanceKm)}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+        {!mobile && stats.dayBreakdown.length > 0 && (
           <div className="rms-day-filter">
             <button
               type="button"
@@ -360,34 +471,44 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className={`rms-tabs ${schedule ? 'grid-cols-3' : 'grid-cols-2'}`}>
+      <div className={`rms-tabs ${mobile && schedule ? 'grid-cols-4' : mobile || schedule ? 'grid-cols-3' : 'grid-cols-2'}`}>
+        {mobile && (
+          <button
+            type="button"
+            aria-pressed={itineraryTab}
+            onClick={() => setActiveTab('timeline')}
+            className={`rms-tab${itineraryTab ? ' is-active' : ''}`}
+          >
+            <ListTree size={15} aria-hidden="true" />
+            <span>时间轴</span>
+          </button>
+        )}
         <button
           type="button"
+          aria-pressed={activeTab === 'nodes'}
           onClick={() => setActiveTab('nodes')}
           className={`rms-tab${activeTab === 'nodes' ? ' is-active' : ''}`}
         >
           <MapPin size={15} aria-hidden="true" />
           <span>
-            目的地 ({focusedDay !== null ? `${visibleNodes.length}/${nodes.length}` : nodes.length})
+            {mobile ? '地点' : `目的地 (${focusedDay !== null ? `${visibleNodes.length}/${nodes.length}` : nodes.length})`}
           </span>
         </button>
         <button
           type="button"
+          aria-pressed={activeTab === 'routes'}
           onClick={() => setActiveTab('routes')}
           className={`rms-tab${activeTab === 'routes' ? ' is-active' : ''}`}
         >
           <GitBranch size={15} aria-hidden="true" />
           <span>
-            路线段 (
-            {focusedDay !== null
-              ? `${visibleRoutesWithIndex.length}/${routes.length}`
-              : routes.length}
-            )
+            {mobile ? '路段' : `路线段 (${focusedDay !== null ? `${visibleRoutesWithIndex.length}/${routes.length}` : routes.length})`}
           </span>
         </button>
         {schedule && (
           <button
             type="button"
+            aria-pressed={activeTab === 'visits'}
             onClick={() => setActiveTab('visits')}
             className={`rms-tab${activeTab === 'visits' ? ' is-active' : ''}`}
           >
@@ -448,7 +569,72 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         </div>
       ) : (
         <div ref={bodyRef} className="rms-leftbar-body">
-          {activeTab === 'nodes' ? (
+          {itineraryTab ? (
+            timeline.length === 0 ? (
+              <div className="rms-empty">
+                <Compass size={24} aria-hidden="true" />
+                <p className="rms-empty-title">{focusedDay === null ? '行程暂无地点或路段' : `第 ${focusedDay} 天暂无地点或路段`}</p>
+              </div>
+            ) : timeline.map(({ day, items }) => (
+              <section
+                key={day ?? 'unassigned'}
+                className="rms-mobile-timeline"
+                aria-label={day ? `第 ${day} 天` : '未分配天数'}
+              >
+                <h3>{day ? `第 ${day} 天` : '未分配天数'}</h3>
+                <ol>
+                  {items.map((item, index) => {
+                    if (item.kind === 'node') {
+                      const { node } = item;
+                      return (
+                        <li key={`node-${node.id}-${index}`}>
+                          <button
+                            type="button"
+                            aria-pressed={node.id === selectedNodeId}
+                            className="rms-mobile-timeline-stop"
+                            onClick={() => {
+                              onSelectNode(node.id);
+                              onSelectRoute(null);
+                              if (!node.id.startsWith('link:')) onFlyToNode(node);
+                            }}
+                          >
+                            <span className="rms-mobile-timeline-icon"><NodeKindIcon icon={node.icon ?? 'dot'} /></span>
+                            <span className="rms-mobile-timeline-title">{node.name}</span>
+                            {node.id.startsWith('link:') && <LinkReferenceBadge linkId={node.id} linkLabels={linkLabels} />}
+                          </button>
+                        </li>
+                      );
+                    }
+                    const { edge } = item;
+                    const from = nodeMap.get(edge.fromId);
+                    const to = nodeMap.get(edge.toId);
+                    return (
+                      <li key={edge.id}>
+                        <button
+                          type="button"
+                          aria-pressed={edge.id === selectedRouteId}
+                          className="rms-mobile-timeline-leg"
+                          onClick={() => {
+                            onSelectRoute(edge.id);
+                            onSelectNode(null);
+                          }}
+                        >
+                          <span className="rms-mobile-timeline-icon">
+                            {edge.loading
+                              ? <Loader2 size={16} className="rms-spinner animate-spin" aria-hidden="true" />
+                              : <ModeIcon mode={edge.mode} />}
+                          </span>
+                          <span className="rms-mobile-timeline-title">{from?.name ?? '?'} → {to?.name ?? '?'}</span>
+                          <span className="rms-mobile-timeline-distance">{formatDistanceCompact(getEdgeDistanceKm(edge, nodeMap))}</span>
+                          {edge.id.startsWith('link:') && <LinkReferenceBadge linkId={edge.id} linkLabels={linkLabels} />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </section>
+            ))
+          ) : activeTab === 'nodes' ? (
           <>
             {!viewer && (
               <div className="rms-list-toolbar" role="toolbar" aria-label="目的地工具">
@@ -507,8 +693,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           setPlacePickerNodeId(null);
                           onSelectNode(node.id);
                           onSelectRoute(null);
+                          if (mobile && !isLinkNode) onFlyToNode(node);
                         }}
-                        onDoubleClick={() => onFlyToNode(node)}
+                        onDoubleClick={mobile ? undefined : () => onFlyToNode(node)}
                         className={`rms-list-row group${selected ? ' is-selected' : ''}`}
                       >
                         <div className="rms-row-main">
@@ -758,7 +945,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         </div>
                       )}
                       <div
-                        draggable={canReorder}
+                        draggable={canReorder && !mobile}
                         onDragStart={(e) => {
                           setDragRouteIdx(origIndex);
                           e.dataTransfer.effectAllowed = 'move';
@@ -793,7 +980,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         className={`rms-list-row rms-route-row group${selected ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}${isDropTarget ? ' is-drop-target' : ''}`}
                       >
                         <div className="rms-row-main">
-                          {canReorder && (
+                          {canReorder && !mobile && (
                             <span className="rms-drag-handle" title="拖动调整路线顺序">
                               <GripVertical size={16} />
                             </span>
