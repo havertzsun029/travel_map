@@ -1,0 +1,69 @@
+.studio-editor .rms-inspector-shell.rms-inspector-mobile {
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  min-width: 0;
+  z-index: auto;
+}
+
+.studio-editor .rms-inspector-mobile .rms-panel {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  border-left: 0;
+}
+
+.studio-editor .rms-inspector-mobile .rms-panel-scroll {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 16px;
+  overscroll-behavior-y: contain;
+}
+
+.studio-editor .rms-mobile-design-tabs {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.studio-editor .rms-mobile-design-tabs .rms-option {
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+.studio-editor .rms-inspector-mobile .rms-export {
+  gap: 10px;
+}
+
+.studio-editor .rms-inspector-mobile .rms-export-scale {
+  display: grid;
+  gap: 8px;
+}
+
+.studio-editor .rms-inspector-mobile .rms-export-scale-label {
+  justify-content: space-between;
+}
+
+.studio-editor .rms-inspector-mobile .rms-export-scale-btns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.studio-editor .rms-inspector-mobile .rms-export-scale-btns .rms-option,
+.studio-editor .rms-inspector-mobile .rms-export-primary,
+.studio-editor .rms-inspector-mobile .rms-export-secondary,
+.studio-editor .rms-inspector-mobile .rms-export-note {
+  min-height: 44px;
+}
+
+.studio-editor .rms-mobile-export-svg {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}

@@ -28,6 +28,7 @@ import type {
 import { FONT_PRESETS, THEME_PRESETS } from '../presets/mapStyle';
 import type { CropRect } from '../engine/exporter';
 import { EditorInspector, type EditorContextProps } from './EditorInspector';
+import './mobile-inspector.css';
 
 export type { EditorContextProps } from './EditorInspector';
 
@@ -42,8 +43,13 @@ const GROUPS = [
 
 export type InspectorGroup = (typeof GROUPS)[number]['id'];
 
+const DESIGN_GROUPS = GROUPS.filter(({ id }) => id === 'hud' || id === 'style' || id === 'typography');
+const PNG_LONG_EDGES = [1080, 2160, 4096];
+const PNG_SCALES = [2, 3, 4];
+
 interface RightPanelProps {
   zenMode: boolean;
+  mobile?: boolean;
   activeGroup: InspectorGroup | null;
   onChangeGroup: (group: InspectorGroup | null) => void;
   editor: EditorContextProps;
@@ -85,6 +91,7 @@ const HUD_FONT_OPTIONS: Array<{ id: HudFontPreference; label: string; title: str
 
 export const RightPanel: React.FC<RightPanelProps> = ({
   zenMode,
+  mobile = false,
   activeGroup,
   onChangeGroup,
   editor,
@@ -104,6 +111,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const [exportingPng, setExportingPng] = useState(false);
   const [exportingSvg, setExportingSvg] = useState(false);
   const [pngScale, setPngScale] = useState<number>(2);
+  const [pngLongEdge, setPngLongEdge] = useState(2160);
   const [svgIncludeBasemap, setSvgIncludeBasemap] = useState<boolean>(true);
   const [showMapboxConfig, setShowMapboxConfig] = useState<boolean>(false);
   const [savingTheme, setSavingTheme] = useState<boolean>(false);
@@ -112,13 +120,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const hud = styleConfig.hud;
   const activeHudFont: HudFontPreference = hud.hudFont ?? 'auto';
   const titleFontSize = hud.titleFontSize ?? 22;
-  const outW = Math.round(cropRect.width * pngScale);
-  const outH = Math.round(cropRect.height * pngScale);
+  const cropReady = cropRect.width > 0 && cropRect.height > 0;
+  const outputScale = mobile && cropReady ? pngLongEdge / Math.max(cropRect.width, cropRect.height) : pngScale;
+  const outW = Math.round(cropRect.width * outputScale);
+  const outH = Math.round(cropRect.height * outputScale);
 
   const handlePng = async () => {
     setExportingPng(true);
     try {
-      await onExportPng(pngScale);
+      await onExportPng(outputScale);
     } finally {
       setExportingPng(false);
     }
@@ -153,15 +163,32 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   );
 
   return (
-    <aside aria-label="编辑工具" className="rms-inspector-shell">
+    <aside aria-label="编辑工具" className={`rms-inspector-shell${mobile ? ' rms-inspector-mobile' : ''}`}>
       {group && (
-        <div id="studio-inspector" className="rms-panel absolute inset-y-0 right-11 md:static">
-          <div className="rms-panel-head">
-            <h2 className="rms-panel-title">{group.title}</h2>
-            <button className="rms-icon-btn" title="收起工具" aria-label="收起工具"
-              onClick={() => onChangeGroup(null)}><X size={16} aria-hidden="true" /></button>
-          </div>
-          <div className="rms-panel-scroll">
+        <div id="studio-inspector" className={mobile ? 'rms-panel' : 'rms-panel absolute inset-y-0 right-11 md:static'}>
+          {!mobile && (
+            <div className="rms-panel-head">
+              <h2 className="rms-panel-title">{group.title}</h2>
+              <button className="rms-icon-btn" title="收起工具" aria-label="收起工具"
+                onClick={() => onChangeGroup(null)}><X size={16} aria-hidden="true" /></button>
+            </div>
+          )}
+          {mobile && DESIGN_GROUPS.some(({ id }) => id === activeGroup) && (
+            <nav aria-label="设计分组" className="rms-mobile-design-tabs">
+              {DESIGN_GROUPS.map(({ id, title }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={activeGroup === id}
+                  className={`rms-option${activeGroup === id ? ' is-active' : ''}`}
+                  onClick={() => onChangeGroup(id)}
+                >
+                  {title}
+                </button>
+              ))}
+            </nav>
+          )}
+          <div className="rms-panel-scroll" key={mobile ? activeGroup : undefined}>
             {activeGroup === 'layers' && <EditorInspector mode="layers" editor={editor} />}
             {activeGroup === 'object' && <EditorInspector mode="object" editor={editor} />}
             {activeGroup === 'hud' && (
@@ -172,7 +199,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       <Crop size={16} aria-hidden="true" />
                       <span>裁剪画幅</span>
                     </div>
-                    <button
+                    {!mobile && <button
                       type="button"
                       onClick={() => onChangeGroup('typography')}
                       className="rms-btn rms-btn-soft"
@@ -180,7 +207,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     >
                       <span>排版与底图</span>
                       <ChevronRight size={16} aria-hidden="true" />
-                    </button>
+                    </button>}
                   </div>
                   <div className="rms-option-grid grid-cols-5">
                     {RATIOS.map((r) => (
@@ -955,20 +982,21 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               <div className="rms-export">
                 <div className="rms-export-scale">
                   <div className="rms-export-scale-label">
-                    <span>PNG 倍率</span>
+                    <span>{mobile ? 'PNG 长边' : 'PNG 倍率'}</span>
                     <span className="rms-export-dim">
-                      {outW} × {outH}
+                      {cropReady ? `${outW} × ${outH}${mobile ? ' px' : ''}` : '—'}
                     </span>
                   </div>
                   <div className="rms-export-scale-btns">
-                    {[2, 3, 4].map((s) => (
+                    {(mobile ? PNG_LONG_EDGES : PNG_SCALES).map((size) => (
                       <button
-                        key={s}
-                        onClick={() => setPngScale(s)}
-                        aria-pressed={pngScale === s}
-                        className={`rms-option${pngScale === s ? ' is-active' : ''}`}
+                        key={size}
+                        type="button"
+                        onClick={() => mobile ? setPngLongEdge(size) : setPngScale(size)}
+                        aria-pressed={(mobile ? pngLongEdge : pngScale) === size}
+                        className={`rms-option${(mobile ? pngLongEdge : pngScale) === size ? ' is-active' : ''}`}
                       >
-                        {s}x
+                        {size}{mobile ? ' px' : 'x'}
                       </button>
                     ))}
                   </div>
@@ -976,7 +1004,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
                 <button
                   onClick={handlePng}
-                  disabled={exportingPng}
+                  disabled={exportingPng || !cropReady}
                   className="rms-btn rms-btn-primary rms-export-primary"
                 >
                   {exportingPng ? (
@@ -984,10 +1012,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   ) : (
                     <Download size={16} aria-hidden="true" />
                   )}
-                  <span>{exportingPng ? '正在渲染高清底图…' : '导出超清 PNG 成品图'}</span>
+                  <span>{exportingPng ? '正在渲染高清底图…' : mobile ? '导出 PNG' : '导出超清 PNG 成品图'}</span>
                 </button>
 
-                <div className="grid gap-3">
+                <div className={mobile ? 'rms-mobile-export-svg' : 'grid gap-3'}>
                   <button
                     onClick={handleSvg}
                     disabled={exportingSvg}
@@ -998,7 +1026,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     ) : (
                       <FileCode2 size={16} aria-hidden="true" />
                     )}
-                    <span>导出分层 SVG（Figma / AI）</span>
+                    <span>{mobile ? '导出 SVG' : '导出分层 SVG（Figma / AI）'}</span>
                   </button>
                   <label className="rms-export-note">
                     <input
@@ -1007,7 +1035,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       onChange={(e) => setSvgIncludeBasemap(e.target.checked)}
                       className="rms-checkbox"
                     />
-                    <span>SVG 内嵌暗色底图图层</span>
+                    <span>{mobile ? '内嵌底图' : 'SVG 内嵌暗色底图图层'}</span>
                   </label>
                 </div>
               </div>
@@ -1015,7 +1043,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           </div>
         </div>
       )}
-      <nav aria-label="工具分组" className="rms-rail">
+      {!mobile && <nav aria-label="工具分组" className="rms-rail">
         {GROUPS.map(({ id, title, Icon }) => {
           const active = id === activeGroup;
           const disabled = id === 'object' && !hasSelection;
@@ -1028,7 +1056,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             </button>
           );
         })}
-      </nav>
+      </nav>}
     </aside>
   );
 };

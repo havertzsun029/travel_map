@@ -137,23 +137,33 @@ async function captureCrispBasemapCanvas(
   style: StyleConfig,
   crop: CropRect,
   scale: number,
-  tileAccess: TileAccess
+  tileAccess: TileAccess,
+  requireNativeResolution = false
 ): Promise<HTMLCanvasElement | null> {
   const srcCanvas = sourceMap.getCanvas();
   const rect = srcCanvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
 
-  // Clamp effective pixelRatio so offscreen WebGL canvas stays within safe GPU limits (max 8192px)
+  // At zero pitch, moving the camera to the crop midpoint preserves world-to-pixel
+  // alignment. Rendering only that area bounds GPU memory by the PNG dimensions.
+  const useCropViewport = requireNativeResolution && sourceMap.getPitch() === 0;
+  const sourceArea = useCropViewport ? { ...crop, x: 0, y: 0 } : crop;
+  const viewportWidth = Math.round(useCropViewport ? crop.width : rect.width);
+  const viewportHeight = Math.round(useCropViewport ? crop.height : rect.height);
+  const center = useCropViewport
+    ? sourceMap.unproject([crop.x + crop.width / 2, crop.y + crop.height / 2])
+    : sourceMap.getCenter();
+  const outW = Math.round(crop.width * scale);
+  const outH = Math.round(crop.height * scale);
   const maxDim = Math.max(rect.width, rect.height);
   const maxSafeRatio = Math.floor((7600 / maxDim) * 10) / 10;
-  const targetRatio = Math.max(
-    1,
-    Math.min(scale, maxSafeRatio, 4)
-  );
+  const targetRatio = requireNativeResolution
+    ? scale
+    : Math.max(1, Math.min(scale, maxSafeRatio, 4));
 
   const currentRatio = srcCanvas.width / rect.width;
   // If on-screen canvas already has sufficient resolution AND reference labels are off, reuse directly
-  if (!style.showReferenceLabels && currentRatio >= targetRatio * 0.96) {
+  if (!requireNativeResolution && !style.showReferenceLabels && currentRatio >= targetRatio * 0.96) {
     return null;
   }
 
@@ -161,8 +171,8 @@ async function captureCrispBasemapCanvas(
   host.style.position = 'fixed';
   host.style.left = '-99999px';
   host.style.top = '-99999px';
-  host.style.width = `${Math.round(rect.width)}px`;
-  host.style.height = `${Math.round(rect.height)}px`;
+  host.style.width = `${viewportWidth}px`;
+  host.style.height = `${viewportHeight}px`;
   host.style.pointerEvents = 'none';
   host.style.visibility = 'hidden';
   document.body.appendChild(host);
@@ -173,11 +183,16 @@ async function captureCrispBasemapCanvas(
     offscreen = new maplibregl.Map({
       container: host,
       style: exportStyle,
-      center: sourceMap.getCenter(),
+      center,
       zoom: sourceMap.getZoom(),
       bearing: sourceMap.getBearing(),
       pitch: sourceMap.getPitch(),
-      pixelRatio: targetRatio,
+      // The painter floors its backing dimensions. Avoid rounding down an exact
+      // integer long edge after floating-point division above.
+      pixelRatio: requireNativeResolution ? targetRatio + 1e-6 : targetRatio,
+      ...(requireNativeResolution ? {
+        maxCanvasSize: useCropViewport ? [4097, 4097] : [7600, 7600],
+      } : {}),
       interactive: false,
       attributionControl: false,
       preserveDrawingBuffer: true,
@@ -207,33 +222,38 @@ async function captureCrispBasemapCanvas(
     });
 
     const hiCanvas = offscreen.getCanvas();
-    const outW = Math.round(crop.width * scale);
-    const outH = Math.round(crop.height * scale);
+    const hiScaleX = hiCanvas.width / (useCropViewport ? viewportWidth : rect.width);
+    const hiScaleY = hiCanvas.height / (useCropViewport ? viewportHeight : rect.height);
+    // The shorter edge may round up by one pixel in the final PNG.
+    if (requireNativeResolution &&
+      (Math.round(sourceArea.width * hiScaleX) + Number(outW < outH) < outW ||
+        Math.round(sourceArea.height * hiScaleY) + Number(outH < outW) < outH)) {
+      throw new Error('Native PNG resolution exceeds the available WebGL buffer');
+    }
     const snap = document.createElement('canvas');
     snap.width = outW;
     snap.height = outH;
     const sctx = snap.getContext('2d');
     if (!sctx) return null;
 
-    const hiScaleX = hiCanvas.width / rect.width;
-    const hiScaleY = hiCanvas.height / rect.height;
     sctx.fillStyle = style.basemapWaterColor;
     sctx.fillRect(0, 0, outW, outH);
     sctx.imageSmoothingEnabled = true;
     sctx.imageSmoothingQuality = 'high';
     sctx.drawImage(
       hiCanvas,
-      crop.x * hiScaleX,
-      crop.y * hiScaleY,
-      crop.width * hiScaleX,
-      crop.height * hiScaleY,
+      sourceArea.x * hiScaleX,
+      sourceArea.y * hiScaleY,
+      sourceArea.width * hiScaleX,
+      sourceArea.height * hiScaleY,
       0,
       0,
       outW,
       outH
     );
     return snap;
-  } catch {
+  } catch (error) {
+    if (requireNativeResolution) throw error;
     return null;
   } finally {
     try {
@@ -534,6 +554,7 @@ export async function exportHighResPng(params: {
   style: StyleConfig;
   crop: CropRect;
   scale: number;
+  requireNativeResolution?: boolean;
   filename: string;
 } & TileAccess): Promise<void> {
   const { map, title, nodes, routes, style, crop, scale, filename } = params;
@@ -555,17 +576,22 @@ export async function exportHighResPng(params: {
   const outW = Math.round(crop.width * scale);
   const outH = Math.round(crop.height * scale);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
+  const crispBasemap = await captureCrispBasemapCanvas(map, style, crop, scale, params, params.requireNativeResolution);
+  if (params.requireNativeResolution && !crispBasemap) {
+    throw new Error('Unable to render a native-resolution PNG basemap');
+  }
+
+  // Reuse the basemap canvas for overlays to avoid allocating a second full-sized bitmap.
+  const canvas = crispBasemap ?? document.createElement('canvas');
+  if (!crispBasemap) {
+    canvas.width = outW;
+    canvas.height = outH;
+  }
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context unavailable');
 
-  // 1. Native High-Res WebGL Basemap (falls back cleanly to live canvas if unavailable)
-  const crispBasemap = await captureCrispBasemapCanvas(map, style, crop, scale, params);
-  if (crispBasemap) {
-    ctx.drawImage(crispBasemap, 0, 0);
-  } else {
+  // The desktop exporter falls back to the live canvas if offline rendering is unavailable.
+  if (!crispBasemap) {
     await new Promise<void>((resolve) => {
       map.once('render', () => resolve());
       map.triggerRepaint();
