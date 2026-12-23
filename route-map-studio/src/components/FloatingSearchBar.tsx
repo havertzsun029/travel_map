@@ -8,12 +8,16 @@ import {
   LocateFixed,
   Eye,
   EyeOff,
+  Crosshair,
 } from 'lucide-react';
 import type { LngLat, SearchResult } from '../types';
 import { searchPlaces } from '../engine/geocoding';
 
 interface FloatingSearchBarProps {
   hidden?: boolean;
+  mobile?: boolean;
+  focusSequence?: number;
+  onFitRoute?: () => void;
   biasCenter: LngLat;
   mapboxToken: string;
   showReferenceLabels: boolean;
@@ -25,6 +29,9 @@ interface FloatingSearchBarProps {
 
 export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
   hidden = false,
+  mobile = false,
+  focusSequence,
+  onFitRoute,
   biasCenter,
   mapboxToken,
   showReferenceLabels,
@@ -43,8 +50,15 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const lastFocusSequence = useRef<number>();
   const biasRef = useRef(biasCenter);
   biasRef.current = biasCenter;
+
+  useEffect(() => {
+    if (hidden || focusSequence === undefined || lastFocusSequence.current === focusSequence) return;
+    lastFocusSequence.current = focusSequence;
+    inputRef.current?.focus({ preventScroll: true });
+  }, [focusSequence, hidden]);
 
   // Cmd/Ctrl + K focuses the map search bar immediately
   useEffect(() => {
@@ -124,7 +138,16 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
     setResults([]);
     setActiveIndex(-1);
     setOpen(false);
+    if (mobile) inputRef.current?.blur();
     onPreviewResult(null);
+  };
+
+  const handleFlyTo = (result: SearchResult) => {
+    if (mobile) {
+      setOpen(false);
+      inputRef.current?.blur();
+    }
+    onFlyToResult(result);
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -153,7 +176,7 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
       const target = results[activeIndex >= 0 ? activeIndex : 0];
       if (!target) return;
       if (e.altKey) {
-        onFlyToResult(target);
+        handleFlyTo(target);
       } else {
         handleSelectAdd(target, e.shiftKey ? 'major' : 'minor');
       }
@@ -163,10 +186,10 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
   return (
     <div
       ref={containerRef}
-      className="absolute top-3.5 left-1/2 -translate-x-1/2 z-[25] flex items-start gap-2 w-[min(520px,calc(100%-24px))]"
+      className={`absolute left-1/2 -translate-x-1/2 z-[25] flex items-start gap-2 w-[min(520px,calc(100%-24px))] ${mobile ? 'top-2' : 'top-3.5'}`}
     >
       <div className="relative min-w-0 flex-1">
-        <div className="flex items-center bg-[var(--ui-glass)] backdrop-blur-md border border-[var(--ui-border-strong)] focus-within:border-[var(--ui-primary)] rounded-md shadow-[var(--ui-shadow)] px-3 py-2 transition">
+        <div className={`flex items-center bg-[var(--ui-glass)] backdrop-blur-md border border-[var(--ui-border-strong)] focus-within:border-[var(--ui-primary)] rounded-md shadow-[var(--ui-shadow)] px-3 py-2 transition ${mobile ? 'min-h-11' : ''}`}>
           {loading ? (
             <Loader2 className="w-4 h-4 text-[var(--ui-primary)] animate-spin shrink-0 mr-2" />
           ) : (
@@ -187,8 +210,8 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
             }}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder="搜索地铁站 / 景点 / 机场，或粘贴经纬度 (⌘K · ↑↓选定 · Enter添加)"
-            className="w-full bg-transparent text-xs text-[var(--ui-text)] placeholder:text-[var(--ui-text-muted)] focus:outline-none"
+            placeholder={mobile ? '搜索地点或坐标' : '搜索地铁站 / 景点 / 机场，或粘贴经纬度 (⌘K · ↑↓选定 · Enter添加)'}
+            className={`w-full bg-transparent ${mobile ? 'text-base' : 'text-xs'} text-[var(--ui-text)] placeholder:text-[var(--ui-text-muted)] focus:outline-none`}
           />
           {query && (
             <button
@@ -231,7 +254,7 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => onFlyToResult(r)}
+                      onClick={() => handleFlyTo(r)}
                       className="min-w-0 flex-1 text-left"
                       title="点击定位到该处查看位置"
                     >
@@ -239,7 +262,7 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
                         <span className="text-xs font-medium text-[var(--ui-text)] truncate">
                           {r.name}
                         </span>
-                        {r.category && (
+                        {r.category && !mobile && (
                           <span className="text-[10px] px-1.5 py-0.2 rounded bg-[var(--ui-surface-3)] text-[var(--ui-primary)] shrink-0">
                             {r.category}
                           </span>
@@ -251,14 +274,14 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
                     </button>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
+                      {!mobile && <button
                         type="button"
-                        onClick={() => onFlyToResult(r)}
+                        onClick={() => handleFlyTo(r)}
                         className="p-1.5 rounded-md bg-[var(--ui-surface-2)] hover:bg-[var(--ui-surface-3)] border border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] transition"
                         title="仅定位查看 (Alt+Enter)"
                       >
                         <LocateFixed className="w-3.5 h-3.5" />
-                      </button>
+                      </button>}
                       <button
                         type="button"
                         onClick={() => handleSelectAdd(r, 'major')}
@@ -291,7 +314,8 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
         type="button"
         onClick={onToggleReferenceLabels}
         aria-pressed={showReferenceLabels}
-        className={`shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-md border text-xs backdrop-blur-md shadow-[var(--ui-shadow)] transition whitespace-nowrap ${
+        aria-label={mobile ? '参考地名' : undefined}
+        className={`shrink-0 flex items-center justify-center gap-1.5 rounded-md border text-xs backdrop-blur-md shadow-[var(--ui-shadow)] transition whitespace-nowrap ${mobile ? 'size-11' : 'px-3 py-2'} ${
           showReferenceLabels
             ? 'bg-[var(--ui-accent-soft)] border-[var(--ui-primary)] text-[var(--ui-primary)]'
             : 'bg-[var(--ui-glass)] border-[var(--ui-border-strong)] text-[var(--ui-text)] hover:text-[var(--ui-text)] hover:border-[var(--ui-border-strong)]'
@@ -303,8 +327,24 @@ export const FloatingSearchBar: React.FC<FloatingSearchBarProps> = ({
         ) : (
           <EyeOff className="w-3.5 h-3.5 text-[var(--ui-text-muted)]" />
         )}
-        <span>参考地名</span>
+        {!mobile && <span>参考地名</span>}
       </button>
+      {onFitRoute && (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            inputRef.current?.blur();
+            onPreviewResult(null);
+            onFitRoute();
+          }}
+          aria-label="查看全路线"
+          title="查看全路线"
+          className="grid size-11 shrink-0 place-items-center rounded-md border border-[var(--ui-border-strong)] bg-[var(--ui-glass)] text-[var(--ui-text)] shadow-[var(--ui-shadow)] backdrop-blur-md"
+        >
+          <Crosshair className="size-4" />
+        </button>
+      )}
     </div>
   );
 };

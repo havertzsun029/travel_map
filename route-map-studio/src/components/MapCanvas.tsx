@@ -66,6 +66,10 @@ import { SpatialHoverPreview, SpatialOverlay } from './SpatialPreview';
 
 interface MapCanvasProps {
   zenMode?: boolean;
+  mobileMode?: 'edit' | 'design' | 'export';
+  mobileBottom?: number;
+  mobileAction?: { type: 'fit' | 'search' | 'labels' | 'point' | 'connect'; seq: number };
+  onMobileCancel?: () => void;
   title: string;
   nodes: MapNode[];
   routes: RouteEdge[];
@@ -124,6 +128,10 @@ const MODE_BUTTONS: Array<{ id: RouteMode; label: string; icon: React.ReactNode 
 
 export const MapCanvas: React.FC<MapCanvasProps> = ({
   zenMode = false,
+  mobileMode,
+  mobileBottom = 0,
+  mobileAction,
+  onMobileCancel,
   title,
   nodes,
   routes,
@@ -162,6 +170,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapTick, setMapTick] = useState(0);
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 800 });
+  const [mobileSearchSequence, setMobileSearchSequence] = useState<number>();
   const [mousePos, setMousePos] = useState<Point2D | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredRouteId, setHoveredRouteId] = useState<string | null>(null);
@@ -170,6 +179,15 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const [spatialPreviewNodeId, setSpatialPreviewNodeId] = useState<string | null>(null);
   const dragRef = useRef<DragState>(null);
   const spatialHoverTimerRef = useRef<number | null>(null);
+  const initialMobileFitRef = useRef(false);
+  const initialPosterFitRef = useRef(false);
+  const measuredRef = useRef(false);
+  const lastMobileActionRef = useRef<number>();
+  const routeTapRef = useRef<{ id: string; coord: LngLat }>();
+  const longPressRef = useRef<{ timer: number; pointer: number; x: number; y: number }>();
+  const mobileEditing = mobileMode === 'edit';
+  const mobileInteractive = mobileEditing && !zenMode;
+  const mobileToolActive = mobileInteractive && toolMode !== 'select';
 
   const cloudTokenRef = useRef(cloudToken);
   cloudTokenRef.current = cloudToken;
@@ -192,7 +210,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   ].join('|');
 
   const connectActiveRef = useRef(false);
-  connectActiveRef.current = toolMode === 'connect' && Boolean(connectFromId);
+  connectActiveRef.current = !mobileMode && toolMode === 'connect' && Boolean(connectFromId);
 
   const prevStructureKeyRef = useRef<string>(styleStructureKey);
 
@@ -205,6 +223,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   }, []);
 
   const handleNodeHoverEnter = (nodeId: string) => {
+    if (mobileMode) return;
     setHoveredNodeId(nodeId);
   };
 
@@ -259,6 +278,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       const entry = entries[0];
       if (!entry) return;
       const { width, height } = entry.contentRect;
+      measuredRef.current = width > 0 && height > 0;
       setViewportSize({ width, height });
       map.resize();
       setMapTick((t) => t + 1);
@@ -416,12 +436,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     if (!map) return;
 
     const handleClick = (e: maplibregl.MapMouseEvent) => {
+      if (mobileMode && (!mobileInteractive || toolMode !== 'select')) return;
       if (toolMode === 'add-node') {
         onMapClickAddNode(e.lngLat.lng, e.lngLat.lat);
       } else if (toolMode === 'select') {
         setPlacePickerNodeId(null);
         onSelectNode(null);
         onSelectRoute(null);
+        if (mobileInteractive) onMobileCancel?.();
       }
     };
 
@@ -429,7 +451,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     return () => {
       map.off('click', handleClick);
     };
-  }, [toolMode, onMapClickAddNode, onSelectNode, onSelectRoute]);
+  }, [toolMode, onMapClickAddNode, onSelectNode, onSelectRoute, mobileMode, mobileInteractive, onMobileCancel]);
 
   // Clear rubber-band mouse position when leaving connect mode
   useEffect(() => {
@@ -464,6 +486,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       !hoveredNodeId ||
       !hoveredHasPlaceChildren ||
       toolMode !== 'select' ||
+      mobileMode ||
       zenMode ||
       selectedNodeId ||
       placePickerNodeId
@@ -484,7 +507,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         spatialHoverTimerRef.current = null;
       }
     };
-  }, [hoveredNodeId, hoveredHasPlaceChildren, toolMode, zenMode, selectedNodeId, placePickerNodeId]);
+  }, [hoveredNodeId, hoveredHasPlaceChildren, toolMode, zenMode, selectedNodeId, placePickerNodeId, mobileMode]);
 
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
@@ -630,6 +653,36 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     toolMode === 'select'
   );
 
+  const mobileVisibleHeight = Math.max(0, viewportSize.height - mobileBottom);
+  const mobilePointTarget: Point2D = [
+    viewportSize.width / 2,
+    Math.max(0, mobileVisibleHeight - 56) / 2,
+  ];
+  const clearLongPress = useCallback(() => {
+    if (!longPressRef.current) return;
+    window.clearTimeout(longPressRef.current.timer);
+    longPressRef.current = undefined;
+  }, []);
+
+  useEffect(() => {
+    if (!mobileInteractive || toolMode !== 'select') clearLongPress();
+    return clearLongPress;
+  }, [mobileInteractive, toolMode, clearLongPress]);
+
+  const keepPointVisible = (coord: LngLat) => {
+    const map = mapRef.current;
+    if (!map) return;
+    const point = map.project(coord);
+    const top = Math.min(64, mobileVisibleHeight / 2);
+    const bottom = Math.max(top, mobileVisibleHeight - (mobileToolActive ? 82 : 36));
+    const x = Math.min(viewportSize.width - 30, Math.max(30, point.x));
+    const y = Math.min(bottom, Math.max(top, point.y));
+    if (Math.abs(x - point.x) > 1 || Math.abs(y - point.y) > 1) {
+      // Preserve the zoom across property sheet changes.
+      map.panBy([point.x - x, point.y - y], { duration: 220 });
+    }
+  };
+
   const markerRadiusForNode = (node: MapNode) => {
     const base = node.tier === 'major' ? styleConfig.majorDotRadius : styleConfig.minorDotRadius;
     return Math.max(base, getMarkerOuterRadius(base, node.icon));
@@ -645,6 +698,17 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   };
 
   const handleNodeClick = (e: React.MouseEvent, nodeId: string) => {
+    if (mobileMode) {
+      e.stopPropagation();
+      if (!mobileInteractive || toolMode === 'add-node') return;
+      if (toolMode === 'connect') {
+        onNodeClickInConnectMode(nodeId);
+        return;
+      }
+      onSelectNode(nodeId);
+      onSelectRoute(null);
+      return;
+    }
     if (zenMode || toolMode !== 'select' || nodeId.startsWith('link:')) return;
     e.stopPropagation();
     onSelectNode(nodeId);
@@ -709,6 +773,93 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       },
       duration: 700,
     });
+  };
+
+  const fitMobileRoute = useCallback((duration = 460) => {
+    const map = mapRef.current;
+    if (!map || !measuredRef.current || nodes.length === 0) return false;
+    const container = map.getContainer();
+    if (Math.abs(container.clientHeight - viewportSize.height) > 1 ||
+      Math.abs(container.clientWidth - viewportSize.width) > 1) return false;
+    const poster = mobileMode !== 'edit';
+    const padding = poster
+      ? {
+          top: cropRect.y + 22,
+          bottom: viewportSize.height - cropRect.y - cropRect.height + 22,
+          left: cropRect.x + 22,
+          right: viewportSize.width - cropRect.x - cropRect.width + 22,
+        }
+      : {
+          top: Math.min(66, mobileVisibleHeight / 4),
+          bottom: mobileBottom + Math.min(40, mobileVisibleHeight / 4),
+          left: 26,
+          right: 26,
+        };
+    const bounds = new maplibregl.LngLatBounds();
+    for (const node of nodes) bounds.extend([node.lng, node.lat]);
+    for (const route of routes) {
+      for (const coord of route.viaPoints) bounds.extend(coord);
+      for (const coord of route.rawCoords) bounds.extend(coord);
+    }
+    const camera = map.cameraForBounds(bounds, { padding, maxZoom: 11 });
+    if (!camera) return false;
+    map.easeTo({ ...camera, duration });
+    return true;
+  }, [nodes, routes, mobileMode, mobileVisibleHeight, mobileBottom, cropRect, viewportSize]);
+
+  useEffect(() => {
+    if (!mobileMode || zenMode) return;
+    const fitted = mobileEditing ? initialMobileFitRef : initialPosterFitRef;
+    if (!fitted.current) fitted.current = fitMobileRoute(0);
+  }, [mobileMode, mobileEditing, zenMode, fitMobileRoute]);
+
+  useEffect(() => {
+    if (!mobileInteractive || !mobileAction || mobileAction.seq === lastMobileActionRef.current) return;
+    lastMobileActionRef.current = mobileAction.seq;
+    switch (mobileAction.type) {
+      case 'fit':
+        fitMobileRoute();
+        break;
+      case 'search':
+        setMobileSearchSequence(mobileAction.seq);
+        break;
+      case 'labels':
+        onToggleReferenceLabels();
+        break;
+      case 'point':
+        setToolMode('add-node');
+        break;
+      case 'connect':
+        setToolMode('connect');
+        break;
+    }
+  }, [mobileAction, mobileInteractive, fitMobileRoute, onToggleReferenceLabels, setToolMode]);
+
+  useEffect(() => {
+    if (!mobileInteractive || toolMode === 'add-node') return;
+    const node = selectedNodeId ? nodeMap.get(selectedNodeId) : undefined;
+    if (node) {
+      keepPointVisible([node.lng, node.lat]);
+      return;
+    }
+    if (!selectedRouteId) return;
+    const tap = routeTapRef.current;
+    if (tap?.id === selectedRouteId) {
+      keepPointVisible(tap.coord);
+      return;
+    }
+    const route = builtRoutes.find(({ edge }) => edge.id === selectedRouteId);
+    const map = mapRef.current;
+    if (!route || !map) return;
+    const { lng, lat } = map.unproject(route.midpoint);
+    keepPointVisible([lng, lat]);
+    // Reposition the selection on sheet or selection changes, not during map gestures.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mobileInteractive, selectedNodeId, selectedRouteId, mobileBottom, toolMode]);
+
+  const finishMobileTool = () => {
+    setToolMode('select');
+    onMobileCancel?.();
   };
 
   // Poster HUD data
@@ -837,6 +988,30 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         className={`w-full h-full ${
           toolMode === 'add-node' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
         }`}
+        onPointerDown={(event) => {
+          clearLongPress();
+          if (!mobileInteractive || toolMode !== 'select' || event.pointerType !== 'touch' || !event.isPrimary) return;
+          const { pointerId, clientX, clientY } = event;
+          const timer = window.setTimeout(() => {
+            clearLongPress();
+            const map = mapRef.current;
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (!map || !rect) return;
+            const point: Point2D = [clientX - rect.left, clientY - rect.top];
+            map.panBy([point[0] - mobilePointTarget[0], point[1] - mobilePointTarget[1]], { duration: 0 });
+            setToolMode('add-node');
+          }, 540);
+          longPressRef.current = { timer, pointer: pointerId, x: clientX, y: clientY };
+        }}
+        onPointerMove={(event) => {
+          const press = longPressRef.current;
+          if (press && press.pointer === event.pointerId &&
+            Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) clearLongPress();
+        }}
+        onPointerUp={clearLongPress}
+        onPointerCancel={clearLongPress}
+        onPointerLeave={clearLongPress}
+        onContextMenu={mobileInteractive ? (event) => event.preventDefault() : undefined}
       />
 
       {/* Direct child project spatial overlay (outside main SVG / exports, pointer-events none) */}
@@ -850,16 +1025,19 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       />
 
       {/* Floating Top-Center Live POI Search Bar */}
-      <div className="search-tools" hidden={zenMode}>
+      <div className="search-tools" hidden={zenMode || Boolean(mobileMode && !mobileEditing)}>
         <FloatingSearchBar
-          hidden={zenMode}
+          hidden={zenMode || Boolean(mobileMode && !mobileEditing)}
+          mobile={mobileEditing}
+          focusSequence={mobileSearchSequence}
+          onFitRoute={mobileEditing ? () => fitMobileRoute() : undefined}
           biasCenter={currentCenter}
           mapboxToken={styleConfig.mapboxToken}
           showReferenceLabels={styleConfig.showReferenceLabels}
           onToggleReferenceLabels={onToggleReferenceLabels}
           onPreviewResult={(r) => {
             setPreviewSearchResult(r);
-            if (r && mapRef.current) {
+            if (r && mapRef.current && !mobileMode) {
               const bounds = mapRef.current.getBounds();
               if (!bounds.contains([r.lng, r.lat])) {
                 mapRef.current.panTo([r.lng, r.lat], { duration: 400 });
@@ -868,9 +1046,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           }}
           onFlyToResult={(r) => {
             setPreviewSearchResult(r);
-            mapRef.current?.flyTo({
+            const map = mapRef.current;
+            if (!map) return;
+            map.flyTo({
               center: [r.lng, r.lat],
-              zoom: Math.max(mapRef.current.getZoom(), 13),
+              zoom: Math.max(map.getZoom(), 13),
+              offset: mobileEditing ? [0, -mobileBottom / 2] : undefined,
               duration: 650,
             });
           }}
@@ -926,8 +1107,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         {/* 2. Route Core Strokes + Interactive Hit Targets */}
         <g fill="none" strokeLinecap="round" strokeLinejoin="round">
           {builtRoutes.map(({ edge, from, to, svgPath, colors, dash }) => {
-            const isSelected = edge.id === selectedRouteId;
-            const isHovered = edge.id === hoveredRouteId;
+            const isSelected = (!mobileMode || mobileEditing) && edge.id === selectedRouteId;
+            const isHovered = !mobileMode && edge.id === hoveredRouteId;
             const dimmed = highlightDay !== null && edge.day !== highlightDay;
             const isLink = edge.id.startsWith('link:');
             return (
@@ -950,17 +1131,22 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 <path
                   d={svgPath}
                   stroke="transparent"
-                  strokeWidth={16}
-                  className="pointer-events-auto cursor-pointer"
-                  onMouseEnter={() => setHoveredRouteId(edge.id)}
+                  strokeWidth={mobileEditing ? 22 : 16}
+                  className={`${!mobileMode || (mobileInteractive && toolMode === 'select') ? 'pointer-events-auto' : ''} cursor-pointer`}
+                  onMouseEnter={() => { if (!mobileMode) setHoveredRouteId(edge.id); }}
                   onMouseLeave={() => setHoveredRouteId(null)}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (mobileEditing && mapRef.current && containerRef.current) {
+                      const rect = containerRef.current.getBoundingClientRect();
+                      const { lng, lat } = mapRef.current.unproject([e.clientX - rect.left, e.clientY - rect.top]);
+                      routeTapRef.current = { id: edge.id, coord: [lng, lat] };
+                    }
                     onSelectRoute(edge.id);
                     onSelectNode(null);
                   }}
                   onDoubleClick={(e) => {
-                    if (isLink) {
+                    if (isLink || mobileMode) {
                       e.preventDefault();
                       e.stopPropagation();
                       return;
@@ -1043,7 +1229,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         )}
 
         {/* 4. Search Preview Crosshair Beacon */}
-        {previewPx && (
+        {previewPx && (!mobileMode || mobileEditing) && (
           <g transform={`translate(${previewPx[0]}, ${previewPx[1]})`}>
             <circle r={18} fill="rgba(56, 189, 248, 0.16)" stroke="#38bdf8" strokeWidth={1.5} />
             <circle r={4.5} fill="#38bdf8" />
@@ -1055,7 +1241,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         )}
 
         {/* 5. Draggable Via-Point Handles */}
-        {selectedRouteId &&
+        {(!mobileMode || (mobileInteractive && toolMode === 'select')) && selectedRouteId &&
           builtRoutes
             .filter((r) => r.edge.id === selectedRouteId && !r.edge.id.startsWith('link:'))
             .map(({ edge }) =>
@@ -1106,9 +1292,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             const kind = node.icon ?? 'dot';
             const outerR = getMarkerOuterRadius(r, kind);
             const haloR = kind === 'dot' ? r * (isMajor ? 3.2 : 2.7) : outerR * 1.95;
-            const isSelected = node.id === selectedNodeId;
-            const isConnectOrigin = node.id === connectFromId;
-            const isHovered = node.id === hoveredNodeId;
+            const isSelected = (!mobileMode || mobileEditing) && node.id === selectedNodeId;
+            const isConnectOrigin = (!mobileMode || mobileEditing) && node.id === connectFromId;
+            const isHovered = !mobileMode && node.id === hoveredNodeId;
             const dimmed = highlightedNodeIds !== null && !highlightedNodeIds.has(node.id);
             const nodeColors = getRouteVisualColors(styleConfig, node.day);
             const glowHex =
@@ -1122,7 +1308,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 transform={`translate(${x}, ${y})`}
                 opacity={dimmed ? 0.2 : 1}
                 data-hover-node={node.id}
-                className={`pointer-events-auto ${
+                className={`${!mobileMode || (mobileInteractive && toolMode !== 'add-node') ? 'pointer-events-auto' : ''} ${
                   isLink || toolMode === 'connect'
                     ? 'cursor-pointer'
                     : 'cursor-grab active:cursor-grabbing'
@@ -1131,6 +1317,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 onMouseLeave={(e) => handleNodeHoverLeave(node.id, e)}
                 onClick={(e) => handleNodeClick(e, node.id)}
                 onPointerDown={(e) => {
+                  if (mobileMode) return;
                   if (toolMode === 'select' && !isLink && e.button !== 0) return;
                   e.stopPropagation();
                   if (isLink) {
@@ -1148,10 +1335,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                   mapRef.current?.dragPan.disable();
                   dragRef.current = { type: 'node', nodeId: node.id, moved: false, pushed: false };
                 }}
-                onContextMenu={(e) => handleNodeContextMenu(e, node.id)}
-                onDoubleClick={(e) => handleNodeDoubleClick(e, node.id)}
+                onContextMenu={(e) => !mobileMode && handleNodeContextMenu(e, node.id)}
+                onDoubleClick={(e) => !mobileMode && handleNodeDoubleClick(e, node.id)}
               >
-                <circle r={Math.max(15, haloR)} fill="transparent" />
+                <circle r={Math.max(mobileEditing ? 20 : 15, haloR)} fill="transparent" />
 
                 {(isSelected || isConnectOrigin || isHovered) && (
                   <circle
@@ -1298,7 +1485,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             const fontSize = isMajor ? styleConfig.majorFontSize : styleConfig.minorFontSize;
             const lx = x + node.labelOffset[0];
             const ly = y + node.labelOffset[1];
-            const isSelected = node.id === selectedNodeId;
+            const isSelected = (!mobileMode || mobileEditing) && node.id === selectedNodeId;
             const dimmed = highlightedNodeIds !== null && !highlightedNodeIds.has(node.id);
 
             return (
@@ -1317,7 +1504,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 strokeWidth={isMajor ? 4 : 3.2}
                 strokeLinejoin="round"
                 opacity={dimmed ? 0.18 : 1}
-                className={`pointer-events-auto select-none ${
+                className={`${!mobileMode || (mobileInteractive && toolMode !== 'add-node') ? 'pointer-events-auto' : ''} select-none ${
                   isLink ? 'cursor-pointer' : 'cursor-move'
                 }`}
                 style={{
@@ -1327,6 +1514,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 onMouseLeave={(e) => handleNodeHoverLeave(node.id, e)}
                 onClick={(e) => handleNodeClick(e, node.id)}
                 onPointerDown={(e) => {
+                  if (mobileMode) return;
                   if (toolMode === 'select' && !isLink && e.button !== 0) return;
                   e.stopPropagation();
                   if (isLink) {
@@ -1351,8 +1539,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                     pushed: false,
                   };
                 }}
-                onContextMenu={(e) => handleNodeContextMenu(e, node.id)}
-                onDoubleClick={(e) => handleNodeDoubleClick(e, node.id)}
+                onContextMenu={(e) => !mobileMode && handleNodeContextMenu(e, node.id)}
+                onDoubleClick={(e) => !mobileMode && handleNodeDoubleClick(e, node.id)}
               >
                 {node.name}
               </text>
@@ -1403,7 +1591,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           );
         })}
 
-      {!zenMode && toolMode === 'select' && selectedLocalNode && selectedLocalNodePos && (
+      {!mobileMode && !zenMode && toolMode === 'select' && selectedLocalNode && selectedLocalNodePos && (
         <PlaceContextToolbar
           nodeId={selectedLocalNode.id}
           nodeName={selectedLocalNode.name}
@@ -1434,7 +1622,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       )}
 
       {/* Live Editorial Poster HUD Overlay (WYSIWYG inside crop frame) */}
-      {styleConfig.hud.showPosterHud && (
+      {!mobileEditing && styleConfig.hud.showPosterHud && (
         <div
           style={hudPositionStyle}
           className={`absolute pointer-events-none z-10 flex flex-col gap-0.5 ${hudCornerClass}`}
@@ -1536,7 +1724,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       )}
 
       {/* Minimalist Cartographic Scale Bar */}
-      {scaleBarInfo && (
+      {!mobileEditing && scaleBarInfo && (
         <div
           style={scaleBarPosStyle}
           className={`absolute pointer-events-none z-10 flex flex-col gap-1 ${
@@ -1569,7 +1757,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       )}
 
       {/* Crop Frame Viewfinder Mask */}
-      {styleConfig.aspectRatio !== 'free' && (
+      {!mobileEditing && styleConfig.aspectRatio !== 'free' && (
         <svg
           className="absolute inset-0 w-full h-full pointer-events-none"
           width={viewportSize.width}
@@ -1620,7 +1808,54 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       )}
 
       {/* Floating Bottom Interaction Toolbar */}
-      {!zenMode && (
+      {mobileToolActive && toolMode === 'add-node' && (
+        <Crosshair
+          aria-hidden="true"
+          className="pointer-events-none absolute z-20 size-9 -translate-x-1/2 -translate-y-1/2 text-sky-400 drop-shadow-[0_1px_3px_#000]"
+          style={{ left: mobilePointTarget[0], top: mobilePointTarget[1] }}
+        />
+      )}
+      {mobileToolActive && (
+        <div
+          className="absolute inset-x-3 z-20 rounded-lg border border-[var(--ui-border-strong)] bg-[var(--ui-glass)] px-3 py-2 text-sm text-[var(--ui-text)] shadow-[var(--ui-shadow)] backdrop-blur-md"
+          style={{ bottom: mobileBottom + 10 }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <p role="status" className="text-xs">
+              {toolMode === 'add-node' ? '移动地图，将准星对准地点' :
+                connectFromId ? '点击地图上的下一站' : '点击地图上的起点'}
+            </p>
+            <div className="flex items-center gap-2">
+              {toolMode === 'connect' && (
+                <select
+                  aria-label="交通方式"
+                  className="min-h-10 rounded-md border border-[var(--ui-border)] bg-[var(--ui-surface)] px-2 text-sm"
+                  value={defaultRouteMode}
+                  onChange={(event) => setDefaultRouteMode(event.target.value as RouteMode)}
+                >
+                  {MODE_BUTTONS.map((mode) => <option key={mode.id} value={mode.id}>{mode.label}</option>)}
+                </select>
+              )}
+              <button type="button" className="min-h-10 px-2" onClick={finishMobileTool}>取消</button>
+              {toolMode === 'add-node' && (
+                <button
+                  type="button"
+                  className="min-h-10 rounded-md bg-[var(--ui-primary)] px-3 font-medium text-[var(--ui-primary-fg)]"
+                  onClick={() => {
+                    const point = mapRef.current?.unproject(mobilePointTarget);
+                    if (!point) return;
+                    finishMobileTool();
+                    onMapClickAddNode(point.lng, point.lat);
+                  }}
+                >
+                  添加地点
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {!mobileMode && !zenMode && (
         <div className="edit-tools absolute bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-20 max-w-[calc(100%-24px)]">
           <div className="map-actions flex items-center gap-0.5 bg-[var(--ui-glass)] backdrop-blur-md border border-[var(--ui-border-strong)] rounded-lg p-1 shadow-[var(--ui-shadow)] whitespace-nowrap overflow-x-auto max-w-full">
             <button
@@ -1717,7 +1952,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         </div>
       )}
 
-      <div className="absolute bottom-0 right-0 rounded-tl-md bg-[var(--ui-glass)] px-1.5 py-0.5 text-[10px] text-[var(--ui-text-muted)] pointer-events-none">
+      <div
+        className="absolute bottom-0 right-0 rounded-tl-md bg-[var(--ui-glass)] px-1.5 py-0.5 text-[10px] text-[var(--ui-text-muted)] pointer-events-none"
+        style={mobileEditing ? { bottom: mobileBottom } : undefined}
+      >
         {styleConfig.basemapProvider === 'mapbox' && styleConfig.mapboxToken
           ? '© Mapbox © OpenStreetMap'
           : '© OpenFreeMap · Transitous · BRouter · OSRM'}
