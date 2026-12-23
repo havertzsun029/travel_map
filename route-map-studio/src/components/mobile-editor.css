@@ -1,0 +1,36 @@
+.studio-editor.phone-editor { height:100dvh; }
+.studio-editor.phone-editor .rms-topbar { min-height:48px; padding:0 6px; }
+.studio-editor.phone-editor .rms-topbar .rms-title-input { flex:1; min-width:0; font-size:16px; }
+.studio-editor.phone-editor .rms-topbar .studio-button.studio-icon { min-width:44px; min-height:44px; }
+.phone-editor .rms-topbar .rms-file-menu { max-height:75dvh; overflow:auto; min-width:204px; }
+.phone-editor .rms-file-menu .phone-cloud button { display:flex; gap:10px; width:100%; min-height:44px; justify-content:flex-start; }
+.phone-editor .phone-cloud button span { display:none; }
+.phone-cloud button::after {content:attr(aria-label)}
+.phone-dock {
+  position:absolute; inset:auto 0 0; display:flex; flex-direction:column; z-index:32;
+  background:var(--ui-surface); border-top:1px solid var(--ui-border-strong); border-radius:18px 18px 0 0;
+  box-shadow:0 -6px 24px #0002; overflow:hidden; height:48%; padding-bottom:env(safe-area-inset-bottom);
+}
+.phone-dock[data-expanded=true] {height:90%}
+.phone-dock:is([data-sheet=add],[data-sheet=closed]) {height:auto; max-height:90%}
+.phone-dock :is(nav,.phone-grip,.phone-add) button {
+  display:flex; align-items:center; justify-content:center; gap:5px; min-height:44px; min-width:44px;
+  font-size:14px; border-radius:12px; touch-action:manipulation;
+}
+.phone-dock :is(nav,.phone-grip,.phone-add) svg {width:19px; height:19px}
+.phone-dock :is(nav,.phone-grip,.phone-add) button:active {background:#8299bc30}
+.phone-grip {display:flex; flex:none; align-items:center; height:50px; padding:6px 6px 0; touch-action:none; position:relative; user-select:none}
+.phone-grip::before {content:'';position:absolute; top:6px;left:calc(50% - 18px); width:36px; height:4px; background:var(--ui-text-muted); opacity:.45; border-radius:4px}
+.phone-grip strong {flex:1; font-size:15px}
+.phone-grip .phone-next {color:var(--ui-accent)}
+.phone-dock[data-sheet=closed] .phone-grip {height:15px}
+.phone-dock nav {display:flex; align-items:center; gap:4px; padding:0 8px 7px}
+.phone-dock nav button {flex:1; flex-direction:column; font-size:12px; min-height:50px}
+.phone-dock nav button:first-child {flex:1.35}
+.phone-dock nav .phone-primary {background:#356ce0; color:white; flex-direction:row; font-size:14px}
+.phone-add {padding:0 14px 12px; overflow:auto}
+.phone-dock .phone-add button {width:100%; justify-content:flex-start; gap:14px; padding:0 12px; min-height:52px}
+.phone-editor .maplibregl-ctrl-bottom-right {bottom:var(--dock-inset,0px)}
+.phone-editor .maplibregl-ctrl-attrib {font-size:9px}
+.phone-editor input:focus {font-size:16px}
+

@@ -46,7 +46,7 @@ async function startMockTiles() {
         tiles: [`${origin}/tiles/{z}/{x}/{y}.pbf`],
         minzoom: 0,
         maxzoom: 14,
-        vector_layers: [{ id: 'transportation', fields: {} }],
+        vector_layers: ['transportation', 'water', 'waterway', 'boundary', 'place', 'poi'].map(id => ({ id, fields: {} })),
       });
       res.writeHead(200, {
         'Content-Type': 'application/json',
@@ -209,7 +209,8 @@ async function createProject(origin, account, title, options = {}) {
 
 async function openPage(browser, origin, account, options = {}) {
   const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
+    viewport: options.phone ? { width: 390, height: 710 } : { width: 1440, height: 900 },
+    hasTouch: !!options.phone, isMobile: !!options.phone,
     locale: 'zh-CN',
   });
   const page = await context.newPage();
@@ -1093,6 +1094,68 @@ async function testSplitInspectorTransitCards({ browser, origin }) {
   }
 }
 
+async function testPhone({ browser, origin }) {
+  const user = await registerAccount(origin, 'phone');
+  const title = '手机路线';
+  const data = projectData(title);
+  data.viewport = { center: [110, 20], zoom: 12 };
+  const id = await createProject(origin, user, title, { data });
+  const { page, context } = await openPage(browser, origin, user, { phone: true });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const tap = name => page.getByRole('button', { name, exact: true }).first().tap({timeout:5000});
+  const dock = page.locator('.phone-dock');
+  try {
+    page.setDefaultTimeout(6000);
+    await clickButton(page, '打开编辑器 · ' + title);
+    await dock.waitFor();
+    await page.waitForTimeout(900);
+    for (const width of [320, 390, 430, 390]) {
+      await page.setViewportSize({width, height:710});
+      await page.waitForTimeout(160);
+      assert.equal(await dock.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+      assert.equal(await page.locator('.rms-rail:visible').count(),0);
+    }
+    await dock.locator('nav button').first().tap();
+    await page.locator('.rms-mobile-itinerary').waitFor();
+    await tap('展开面板');
+    await page.goBack();
+    await tap('设计');
+    await page.locator('.rms-mobile-design-tabs').waitFor();
+    await page.waitForTimeout(400);
+    await tap('导出');
+    await page.waitForTimeout(400);
+    const [download] = await Promise.all([page.waitForEvent('download', {timeout:13000}),tap('导出 PNG')]); assert.match(download.suggestedFilename(), /px\.png$/);
+    await tap('收起面板');
+    await tap('添加');
+    await tap('地图选点');
+    await tap('添加地点');
+    await page.locator('[data-sheet=object]').waitFor({timeout:4000});
+    await tap('移动');
+    await tap('确认移动');
+    await tap('收起面板');
+    await tap('添加');
+    await tap('连接已有地点');
+    await tap('取消');
+    await page.waitForTimeout(1500);
+    const {body} = await request(origin,user.token,'/projects/'+id,{expected:200});
+    assert.deepEqual(body.data.viewport, data.viewport);assert.equal(body.data.nodes.length,3);
+    assert.deepEqual(errors, []);
+    await tap('文件菜单');
+    await tap('切换至桌面布局');
+    await page.locator('.rms-rail').waitFor();
+    await tap('文件菜单');
+    await tap('恢复手机布局');
+    await dock.waitFor();
+    await page.setViewportSize({width:1440,height:900});
+    await page.locator('.rms-rail').waitFor();
+    assert.equal(await dock.count(), 0);
+  } catch (error) {
+    console.log(errors, (await page.locator('body').innerText()).slice(-450));
+    throw error;
+  } finally { await context.close(); }
+}
+
 async function launchBrowser() {
   const playwrightEntry = process.env.ROUTEMAP_QA_PLAYWRIGHT;
   const browserExecutable = process.env.ROUTEMAP_QA_BROWSER;
@@ -1130,16 +1193,18 @@ async function main() {
     server = await startServer(mock.origin, dataDir);
     browser = await launchBrowser();
     const context = { browser, origin: server.origin };
-    console.log('1/5 慢请求不覆盖栏目…');
+    console.log('1/6 慢请求不覆盖栏目…');
     await testSlowLoginNavigation(context);
-    console.log('2/5 邀请接受、撤父与子级独立授权…');
+    console.log('2/6 邀请接受、撤父与子级独立授权…');
     await testInvitationsAndAuthorization(context);
-    console.log('3/5 移除引用保留来源项目…');
+    console.log('3/6 移除引用保留来源项目…');
     await testReferenceRemovalKeepsSource(context);
-    console.log('4/5 日程、同地点多次停留、只读与足迹隔离…');
+    console.log('4/6 日程、同地点多次停留、只读与足迹隔离…');
     await testVisitPlanner(context);
-    console.log('5/5 分栏属性公交方案卡布局与应用切换…');
+    console.log('5/6 分栏属性公交方案卡布局与应用切换…');
     await testSplitInspectorTransitCards(context);
+    console.log('6/6 手机触控、成品下载与项目视野隔离…');
+    await testPhone(context);
     console.log('浏览器回归全部通过。');
   } finally {
     try { await browser?.close(); } catch { /* ignore */ }

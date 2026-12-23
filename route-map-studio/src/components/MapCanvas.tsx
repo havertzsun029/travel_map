@@ -66,6 +66,8 @@ import { SpatialHoverPreview, SpatialOverlay } from './SpatialPreview';
 
 interface MapCanvasProps {
   zenMode?: boolean;
+  movingPoint?: boolean;
+  mobileReadOnly?: boolean;
   mobileMode?: 'edit' | 'design' | 'export';
   mobileBottom?: number;
   mobileAction?: { type: 'fit' | 'search' | 'labels' | 'point' | 'connect'; seq: number };
@@ -128,6 +130,8 @@ const MODE_BUTTONS: Array<{ id: RouteMode; label: string; icon: React.ReactNode 
 
 export const MapCanvas: React.FC<MapCanvasProps> = ({
   zenMode = false,
+  movingPoint,
+  mobileReadOnly,
   mobileMode,
   mobileBottom = 0,
   mobileAction,
@@ -247,6 +251,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       style: createBasemapStyle(styleConfigRef.current, cloudTileBaseRef.current),
       center: initialViewport.center,
       zoom: initialViewport.zoom,
+      ...(mobileMode ? { touchPitch: false } : {}),
       pitchWithRotate: false,
       dragRotate: false,
       attributionControl: false,
@@ -808,7 +813,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   }, [nodes, routes, mobileMode, mobileVisibleHeight, mobileBottom, cropRect, viewportSize]);
 
   useEffect(() => {
-    if (!mobileMode || zenMode) return;
+    if (!mobileMode) { initialMobileFitRef.current = false; return; }
+    if (zenMode) return;
     const fitted = mobileEditing ? initialMobileFitRef : initialPosterFitRef;
     if (!fitted.current) fitted.current = fitMobileRoute(0);
   }, [mobileMode, mobileEditing, zenMode, fitMobileRoute]);
@@ -990,7 +996,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         }`}
         onPointerDown={(event) => {
           clearLongPress();
-          if (!mobileInteractive || toolMode !== 'select' || event.pointerType !== 'touch' || !event.isPrimary) return;
+          if (mobileReadOnly || mobileBottom > 120 || !mobileInteractive || toolMode !== 'select' || event.pointerType !== 'touch' || !event.isPrimary) return;
           const { pointerId, clientX, clientY } = event;
           const timer = window.setTimeout(() => {
             clearLongPress();
@@ -998,7 +1004,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             const rect = containerRef.current?.getBoundingClientRect();
             if (!map || !rect) return;
             const point: Point2D = [clientX - rect.left, clientY - rect.top];
-            map.panBy([point[0] - mobilePointTarget[0], point[1] - mobilePointTarget[1]], { duration: 0 });
+            map.panBy([point[0] - mobilePointTarget[0], point[1] - Math.max(0, viewportSize.height - 56) / 2], { duration: 0 });
             setToolMode('add-node');
           }, 540);
           longPressRef.current = { timer, pointer: pointerId, x: clientX, y: clientY };
@@ -1485,19 +1491,24 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             const fontSize = isMajor ? styleConfig.majorFontSize : styleConfig.minorFontSize;
             const lx = x + node.labelOffset[0];
             const ly = y + node.labelOffset[1];
+            // Keep edge labels on screen during editing without changing the artwork.
+            const labelWidth = Math.min(node.name.length * fontSize, viewportSize.width - 20);
+            const left = node.labelAnchor === 'end' ? lx - labelWidth : node.labelAnchor === 'middle' ? lx - labelWidth / 2 : lx;
+            const clampLabel = mobileEditing && x >= 0 && x <= viewportSize.width &&
+              (left < 6 || left + labelWidth > viewportSize.width - 6);
             const isSelected = (!mobileMode || mobileEditing) && node.id === selectedNodeId;
             const dimmed = highlightedNodeIds !== null && !highlightedNodeIds.has(node.id);
 
             return (
               <text
                 key={`label-${node.id}`}
-                x={lx}
-                y={ly}
+                x={clampLabel ? Math.max(10, Math.min(viewportSize.width - labelWidth - 10, x - labelWidth / 2)) : lx}
+                y={clampLabel ? y - fontSize - 5 : ly}
                 data-hover-node={node.id}
                 fill={styleConfig.labelColor}
                 fontSize={fontSize}
                 fontFamily={buildFontStack(styleConfig.fontFamily)}
-                textAnchor={node.labelAnchor}
+                textAnchor={clampLabel ? 'start' : node.labelAnchor}
                 dominantBaseline="central"
                 paintOrder="stroke"
                 stroke={labelHaloColor}
@@ -1848,7 +1859,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                     onMapClickAddNode(point.lng, point.lat);
                   }}
                 >
-                  添加地点
+                  {movingPoint ? '确认移动' : '添加地点'}
                 </button>
               )}
             </div>

@@ -1,3 +1,4 @@
+import { MobileDock, usePhoneLayout, type Sheet, type MobileCommand } from './components/MobileEditor';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import { ArrowLeft, Minimize2 } from 'lucide-react';
@@ -183,6 +184,15 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const toolRequest = workspace?.toolRequest;
   const requestedTool: WorkspaceTool | undefined =
     toolRequest && session && toolRequest.id === session.doc.id ? toolRequest.tool : undefined;
+  const narrow = usePhoneLayout();
+  const [desktopOverride, setDesktopOverride] = useState(false);
+  const phone = narrow && !desktopOverride;
+  const [movingPoint, setMovingPoint] = useState<string | null>(null);
+  const phoneRef = useRef(phone);
+  phoneRef.current = phone;
+  const [sheet, openSheet] = useState<Sheet>(() => phone && !viewer && requestedTool && requestedTool !== 'route' ? requestedTool : null);
+  const [dockHeight, setDockHeight] = useState(72);
+  const [command, setCommand] = useState<{type: MobileCommand; seq: number}>();
   const [initial] = useState<ProjectData>(() => {
     if (!session) return loadInitialProject();
     const base = initialProject(session.doc);
@@ -305,6 +315,10 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     if (!requestedTool) return;
     consumedTool.current = toolRequest.nonce;
     setZenMode(false);
+    if (phoneRef.current) {
+      openSheet(requestedTool === 'route' ? 'trip' : viewer ? null : requestedTool);
+      return;
+    }
     if (requestedTool === 'route') {
       leftOpenRef.current = true;
       setLeftOpen(true);
@@ -399,7 +413,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     }
     return excluded;
   }, [workspace, session, nodes]);
-  const fullMapLinks = zenMode || activeGroup === 'export';
+  const fullMapLinks = zenMode || (phone ? sheet === 'export' : activeGroup === 'export');
   const visibleLinks = useMemo(() => {
     if (!links) return [];
     if (fullMapLinks || anchoredSubtreeIds.size === 0) return links;
@@ -672,7 +686,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       skipInitialChangeRef.current = false;
       return;
     }
-    const syncedViewport = viewportTouchedRef.current ? viewport : persistedViewportRef.current;
+    const syncedViewport = !phoneRef.current && viewportTouchedRef.current ? viewport : persistedViewportRef.current;
     session?.change({ version: 2, title, nodes, routes, viewport: syncedViewport, style: styleConfig });
   }, [session, title, nodes, routes, viewport, styleConfig]);
 
@@ -790,7 +804,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       Math.abs(center[1] - current.center[1]) < 1e-5 &&
       Math.abs(zoom - current.zoom) < 1e-4
     ) return;
-    viewportTouchedRef.current = true;
+    if (!phoneRef.current) viewportTouchedRef.current = true;
     restoredCameraRef.current = null;
     setViewport({ center: [center[0], center[1]], zoom });
   }, []);
@@ -807,6 +821,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       spatialTransitionRef.current = null;
       return;
     }
+    if (phoneRef.current) return;
     const camera = restoredCameraRef.current;
     const spatial = spatialNavRef.current;
     if (!spatial || prefersReducedMotion() || typeof m.jumpTo !== 'function' ||
@@ -1190,6 +1205,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setNodes((prev) => [...prev, newNode]);
       setSelectedNodeId(id);
       setSelectedRouteId(null);
+      if (phoneRef.current) openSheet('object');
 
       reverseGeocode(lng, lat).then((detected) => {
         if (!detected) return;
@@ -1287,6 +1303,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
   const handleStartConnectFrom = useCallback(
     (nodeId: string) => {
       if (viewer) return;
+      if (phoneRef.current) openSheet(null);
       setToolMode('connect');
       setConnectFromId(nodeId);
       showToast('请点击另一个站点以完成连线');
@@ -1390,6 +1407,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setRoutes((prev) => sortRoutesByDay([...prev, newEdge], false));
       setSelectedRouteId(id);
       setSelectedNodeId(null);
+      if (phoneRef.current) openSheet('object');
 
       if (isReturn) {
         showToast('已添加往返/双线，画布会自动轻微错开避免重叠');
@@ -1425,7 +1443,8 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         setConnectFromId(null);
       } else {
         createConnection(connectFromId, nodeId);
-        setConnectFromId(nodeId);
+        setConnectFromId(phoneRef.current ? null : nodeId);
+        if (phoneRef.current) setToolMode('select');
       }
     },
     [connectFromId, createConnection, showToast]
@@ -2212,7 +2231,11 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       const map = mapRef.current;
       if (!map) return;
       try {
+        const mobile = phoneRef.current;
+        const crop = cropRectRef.current;
+        const size = mobile ? Math.round(Math.max(crop.width, crop.height) * scale) + 'px' : scale + 'x';
         await exportHighResPng({
+          requireNativeResolution: mobile,
           map,
           title,
           nodes: visibleRef.current.nodes,
@@ -2220,14 +2243,14 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
           style: styleRef.current,
           crop: cropRectRef.current,
           scale,
-          filename: `${sanitizeFilename(title, 'route-map')}_${scale}x.png`,
+          filename: `${sanitizeFilename(title, 'route-map')}_${size}.png`,
           cloudTileBase,
           cloudToken: cloudTileBase ? getAuthToken() ?? undefined : undefined,
         });
-        showToast(`已导出 ${scale}x 真高清 PNG 成品图`);
+        showToast(`已导出 ${size} 真高清 PNG 成品图`);
       } catch (err) {
         console.error(err);
-        showToast('PNG 导出失败，请检查控制台日志');
+        showToast(phoneRef.current ? '图片渲染失败，请检查网络或降低分辨率再试' : 'PNG 导出失败，请检查控制台日志');
       }
     },
     [cloudTileBase, showToast, title]
@@ -2495,7 +2518,65 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     sidebarActions,
   ]);
 
-  const objectInspectorOpen = rightVisible && activeGroup === OBJECT_GROUP;
+  const mobile = phone && !zenMode;
+  const composing = mobile && (sheet === 'hud' || sheet === 'style' || sheet === 'typography' || sheet === 'export');
+  const dockVisible = mobile && toolMode === 'select';
+  const inset = dockVisible ? dockHeight : 0;
+  const savedPoster = useRef<{ center: maplibregl.LngLat; zoom: number }>();
+  const savedEdit = useRef<{ center: maplibregl.LngLat; zoom: number }>();
+  useLayoutEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (composing) {
+      savedEdit.current = { center: map.getCenter(), zoom: map.getZoom() };
+      if (savedPoster.current) map.jumpTo(savedPoster.current);
+    } else if (savedEdit.current) {
+      savedPoster.current = { center: map.getCenter(), zoom: map.getZoom() };
+      map.resize();
+      map.jumpTo(savedEdit.current);
+      savedEdit.current = undefined;
+    }
+  }, [composing]);
+  useEffect(() => {
+    if (!mobile || viewer) setMovingPoint(null);
+    if (!mobile || toolMode !== 'select') { openSheet(null); return; }
+    if (viewer) { openSheet(current => current === 'trip' ? current : null); return; }
+    if (hasLocalSelection) openSheet(current => current === null ? 'object' : current);
+    else openSheet(current => current === 'object' ? null : current);
+  }, [mobile, viewer, selectedNodeId, selectedRouteId, hasLocalSelection, toolMode]);
+  const dismiss = useCallback(() => {
+    openSheet(null);
+    setMovingPoint(null);
+    setToolMode('select');
+    setConnectFromId(null);
+    setSelectedNodeId(null);
+    setSelectedRouteId(null);
+  }, []);
+  const modal = mobile && (!!sheet || toolMode !== 'select');
+  useEffect(() => {
+    if (!modal) return;
+    const key = 'rmsPhoneSheet';
+    window.history.pushState({ ...history.state, [key]: true }, '');
+    const onBack = () => { if (!history.state?.[key]) dismiss(); };
+    window.addEventListener('popstate', onBack);
+    return () => {
+      window.removeEventListener('popstate', onBack);
+      if (history.state?.[key]) history.back();
+    };
+  }, [modal, dismiss]);
+  useEffect(() => {
+    if (!phone && movingPoint) setToolMode('select');
+    if (toolMode !== 'add-node') setMovingPoint(null);
+  }, [phone, movingPoint, toolMode]);
+  const mobileCommand = (type: MobileCommand) => {
+    dismiss();
+    if (type === 'point' || type === 'connect') {
+      setToolMode(type === 'point' ? 'add-node' : 'connect');
+      return;
+    }
+    setCommand(previous => ({ type, seq: (previous?.seq ?? 0) + 1 }));
+  };
+  const objectInspectorOpen = mobile ? sheet === 'object' : rightVisible && activeGroup === OBJECT_GROUP;
   const inspectShortcut = !viewer && !zenMode && hasLocalSelection && !objectInspectorOpen;
 
   const handleChangeStyle = useCallback((patch: Partial<StyleConfig>) => {
@@ -2518,13 +2599,16 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     </button>
   ) : (
       <TopBar
+        mobile={mobile}
+        onLayout={narrow ? () => { dismiss(); setDesktopOverride(value => !value); } : undefined}
+        onLayers={() => openSheet('layers')}
         viewer={viewer}
         leftOpen={leftVisible}
         onToggleLeft={toggleLeft}
       onToggleZen={toggleZen}
       theme={theme}
       onToggleTheme={toggleTheme}
-      onBack={workspace ? () => { void workspace.open(); } : undefined}
+      onBack={modal ? dismiss : workspace ? () => { void workspace.open(); } : undefined}
       cloudStatus={status}
       cloudActions={actions}
       shared={shared}
@@ -2548,29 +2632,10 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     />
   );
 
-  return (
-    <div className={`studio-editor h-screen w-screen flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] font-ui overflow-hidden ${viewer ? 'viewer' : ''}${workspace?.quietEnter ? ' place-flow-enter' : ''}`}>
-      {workspace ? (
-        <CloudBar workspace={workspace} selected={selectedRouteId} viewport={viewport}
-          childRequest={childRequest}
-          onFitProject={visible.nodes.length ? () => fitNodesInsideCrop(visible.nodes) : undefined}
-          hasContent={nodes.length > 0 || routes.length > 0}>
-          {renderHeader}
-        </CloudBar>
-      ) : renderHeader()}
-      {session && viewer && session.dirty && (
-        <div role="status"
-          className="shrink-0 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] px-3 py-1.5 text-xs text-[var(--ui-text-muted)]">
-          你已失去编辑权限。离开前可在文件菜单中选择「导出 JSON」，备份尚未保存的修改。
-        </div>
-      )}
-
-      <div className="relative flex-1 flex min-h-0 overflow-hidden">
-        <div className={leftVisible && !zenMode ? 'absolute inset-y-0 left-0 z-30 md:static md:shrink-0' : 'hidden'}>
-          <LeftSidebar
+  const itinerary = <LeftSidebar mobile={mobile}
             objectInspectorOpen={objectInspectorOpen}
             inspectShortcut={inspectShortcut}
-            onInspectSelected={handleInspectSelected}
+            onInspectSelected={mobile ? () => openSheet('object') : handleInspectSelected}
             linkLabels={linkLabels}
             placeChildren={placeChildren}
             viewer={viewer}
@@ -2580,7 +2645,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             selectedRouteId={selectedRouteId}
             focusedDay={focusedDay}
             onHoverDay={setHoveredDay}
-            onToggleFocusDay={handleToggleFocusDay}
+            onToggleFocusDay={mobile ? day => { openSheet(null); handleToggleFocusDay(day); } : handleToggleFocusDay}
             globalSmoothness={sidebarActions.globalSmoothness}
             daysOverride={styleConfig.hud.daysOverride}
             colorByDay={styleConfig.hud.colorByDay}
@@ -2595,6 +2660,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
                 center: [node.lng, node.lat],
                 zoom: Math.max(mapRef.current.getZoom(), 11.5),
                 duration: 550,
+                offset: mobile ? [0, -inset / 2] : undefined,
               })
             }
             onStartConnectFrom={sidebarActions.onStartConnectFrom}
@@ -2617,11 +2683,57 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
               onLocate: handleLocateVisitNode,
               ensureSaved: ensureVisitSaved,
             } : undefined}
-          />
-        </div>
+          />;
+  const inspector = <RightPanel mobile={mobile}
+            editor={editorContext}
+            zenMode={zenMode}
+            activeGroup={mobile ? (sheet === 'trip' || sheet === 'add' ? null : sheet) : rightVisible ? activeGroup : null}
+            onChangeGroup={mobile ? openSheet : changeInspectorGroup}
+            styleConfig={styleConfig}
+            onChangeStyle={handleChangeStyle}
+            cropRect={cropRect}
+            customThemes={customThemes}
+            onSaveCustomTheme={handleSaveCustomTheme}
+            onDeleteCustomTheme={handleDeleteCustomTheme}
+            onChangeHud={handleChangeHud}
+            onExportPng={handleExportPng}
+            onExportSvg={handleExportSvg}
+            customFonts={customFonts}
+            onRemoveCustomFont={handleRemoveCustomFont}
+            onUploadFont={handleUploadFont}
+          />;
 
-        <div className="relative flex h-full min-w-0 flex-1">
+  return (
+    <div className={`studio-editor ${mobile ? 'phone-editor' : ''} h-screen w-screen flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] font-ui overflow-hidden ${viewer ? 'viewer' : ''}${workspace?.quietEnter ? ' place-flow-enter' : ''}`}>
+      {workspace ? (
+        <CloudBar workspace={workspace} selected={selectedRouteId} viewport={viewport}
+          childRequest={childRequest}
+          onFitProject={visible.nodes.length ? () => fitNodesInsideCrop(visible.nodes) : undefined}
+          hasContent={nodes.length > 0 || routes.length > 0}>
+          {renderHeader}
+        </CloudBar>
+      ) : renderHeader()}
+      {session && viewer && session.dirty && (
+        <div role="status"
+          className="shrink-0 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] px-3 py-1.5 text-xs text-[var(--ui-text-muted)]">
+          你已失去编辑权限。离开前可在文件菜单中选择「导出 JSON」，备份尚未保存的修改。
+        </div>
+      )}
+
+      <div className="relative flex-1 flex min-h-0 overflow-hidden">
+        {!mobile && <div className={leftVisible && !zenMode ? 'absolute inset-y-0 left-0 z-30 md:static md:shrink-0' : 'hidden'}>{itinerary}</div>}
+
+        <div className="relative flex h-full min-w-0 flex-1" style={mobile ? {
+          height: composing ? `calc(100% - ${inset}px)` : '100%',
+          '--dock-inset': composing ? '0px' : inset + 'px',
+        } as React.CSSProperties : undefined}>
           <MapCanvas
+            mobileMode={mobile ? composing ? sheet === 'export' ? 'export' : 'design' : 'edit' : undefined}
+            mobileBottom={composing ? 0 : inset}
+            mobileAction={mobile ? command : undefined}
+            movingPoint={mobile && Boolean(movingPoint)}
+            mobileReadOnly={mobile && viewer}
+            onMobileCancel={mobile ? dismiss : undefined}
             zenMode={zenMode}
             title={title}
             nodes={visible.nodes}
@@ -2644,7 +2756,13 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             highlightDay={hoveredDay ?? focusedDay}
             onSelectNode={selectNodeForMap}
             onSelectRoute={selectRouteForMap}
-            onMapClickAddNode={handleMapClickAddNode}
+            onMapClickAddNode={mobile && movingPoint ? (lng, lat) => {
+              if (viewer || !nodes.some(n => n.id === movingPoint)) return;
+              pushUndo();
+              handleUpdateNodePos(movingPoint, lng, lat, true);
+              setSelectedNodeId(movingPoint);
+              openSheet('object');
+            } : handleMapClickAddNode}
             onAddNodeFromSearch={handleAddNodeFromSearch}
             onToggleReferenceLabels={() =>
               setStyleConfig((prev) => ({
@@ -2669,7 +2787,7 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
             <button
               type="button"
               className="studio-button absolute bottom-16 right-3 z-30 overflow-hidden border border-[var(--ui-border-strong)] bg-[var(--ui-surface)] text-[var(--ui-text)] shadow-[var(--ui-shadow)]"
-              style={{ maxWidth: 'min(240px, calc(100% - 24px))' }}
+              style={{ maxWidth: 'min(240px, calc(100% - 24px))', bottom: mobile ? inset + 12 : undefined }}
               title={`返回 · ${workspace.backTitle}`}
               aria-label={`返回 · ${workspace.backTitle}`}
               onClick={() => { void workspace.goBack?.(); }}
@@ -2680,26 +2798,19 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
           )}
         </div>
 
-        {!viewer && (
-          <RightPanel
-            editor={editorContext}
-            zenMode={zenMode}
-            activeGroup={rightVisible ? activeGroup : null}
-            onChangeGroup={changeInspectorGroup}
-            styleConfig={styleConfig}
-            onChangeStyle={handleChangeStyle}
-            cropRect={cropRect}
-            customThemes={customThemes}
-            onSaveCustomTheme={handleSaveCustomTheme}
-            onDeleteCustomTheme={handleDeleteCustomTheme}
-            onChangeHud={handleChangeHud}
-            onExportPng={handleExportPng}
-            onExportSvg={handleExportSvg}
-            customFonts={customFonts}
-            onRemoveCustomFont={handleRemoveCustomFont}
-            onUploadFont={handleUploadFont}
-          />
-        )}
+        {!mobile && !viewer && inspector}
+        {dockVisible && <MobileDock sheet={sheet} open={next => next ? openSheet(next) : dismiss()}
+          onMove={sheet === 'object' && selectedNodeId && !viewer ? () => {
+            const node = nodes.find(n => n.id === selectedNodeId);
+            if (!node || node.id.startsWith('link:')) return;
+            setMovingPoint(node.id);
+            setToolMode('add-node');
+            openSheet(null);
+            mapRef.current?.easeTo({ center: [node.lng, node.lat], offset: [0, -28], duration: 240 });
+          } : undefined}
+          command={mobileCommand} onHeight={setDockHeight} viewer={viewer} count={visible.nodes.length} day={focusedDay}>
+          {sheet === 'trip' ? itinerary : !viewer && inspector}
+        </MobileDock>}
       </div>
 
       {/* Subtle Unsaved Draft Recovery Pill (only on blank canvas if a draft exists) */}

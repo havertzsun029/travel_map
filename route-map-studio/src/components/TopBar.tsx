@@ -3,6 +3,9 @@ import { ArrowLeft, Maximize2, Moon, MoreHorizontal, PanelLeft, Redo2, Sun, Undo
 import type { UiTheme } from '../theme';
 
 interface TopBarProps {
+  mobile?: boolean;
+  onLayout?: () => void;
+  onLayers?: () => void;
   viewer: boolean;
   shared: boolean;
   collaborative?: boolean;
@@ -27,7 +30,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
-  viewer, shared, collaborative = false, title, onChangeTitle, leftOpen, onToggleLeft, onToggleZen,
+  mobile, onLayout, onLayers, viewer, shared, collaborative = false, title, onChangeTitle, leftOpen, onToggleLeft, onToggleZen,
   theme, onToggleTheme, onBack, cloudStatus, cloudActions, canUndo, onUndo, onLoadSample,
   onClearAll, onSaveJson, onOpenImportModal, canRedo, onRedo,
 }: TopBarProps) {
@@ -59,10 +62,10 @@ export function TopBar({
             <ArrowLeft size={16} />
           </button>
         )}
-        <button className="studio-button studio-icon" title="展开/收起行程栏 [" aria-label="展开/收起行程栏"
+        {!mobile && <button className="studio-button studio-icon" title="展开/收起行程栏 [" aria-label="展开/收起行程栏"
           aria-expanded={leftOpen} aria-controls="studio-itinerary" onClick={onToggleLeft}>
           <PanelLeft size={16} />
-        </button>
+        </button>}
         {!onBack && <span className="rms-brand hidden shrink-0 md:inline">RouteMap Studio</span>}
         <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--ui-border-strong)]" />
         <input
@@ -79,13 +82,13 @@ export function TopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-        {cloudActions}
+        {!mobile && cloudActions}
         {!viewer && (
           <button className="studio-button studio-icon" title="撤销 (Ctrl/⌘+Z)" aria-label="撤销" onClick={onUndo} disabled={!canUndo}>
             <Undo2 size={16} />
           </button>
         )}
-        {!viewer && !shared && !collaborative && (
+        {!mobile && !viewer && !shared && !collaborative && (
           <button className="studio-button studio-icon" title="重做 (Ctrl/⌘+Shift+Z)" aria-label="重做" onClick={onRedo} disabled={!canRedo}>
             <Redo2 size={16} />
           </button>
@@ -102,6 +105,16 @@ export function TopBar({
           </button>
           {menuOpen && (
             <div className="rms-file-menu">
+              {onLayout && <button className="studio-button" onClick={() => runFileAction(onLayout)}>
+                {mobile ? '切换至桌面布局' : '恢复手机布局'}
+              </button>}
+              {mobile && <>
+                {onLayers && !viewer && <button className="studio-button" onClick={() => runFileAction(onLayers)}>图层与引用</button>}
+                <div className="phone-cloud" onClick={() => setMenuOpen(false)}>{cloudActions}</div>
+                <button className="studio-button" onClick={() => runFileAction(onToggleTheme)}>{themeLabel}</button>
+                <button className="studio-button" onClick={() => runFileAction(onToggleZen)}>净空画布</button>
+                {canRedo && <button className="studio-button" onClick={() => runFileAction(onRedo)}>重做</button>}
+              </>}
               {!viewer && !shared && <>
                 <button className="studio-button justify-start" onClick={() => runFileAction(onClearAll)}>新建空白</button>
                 <button className="studio-button justify-start" onClick={() => runFileAction(onLoadSample)}>加载示例</button>
@@ -113,12 +126,12 @@ export function TopBar({
             </div>
           )}
         </div>
-        <button className="studio-button studio-icon" title={themeLabel} aria-label={themeLabel} onClick={onToggleTheme}>
+        {!mobile && <><button className="studio-button studio-icon" title={themeLabel} aria-label={themeLabel} onClick={onToggleTheme}>
           {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
         </button>
         <button className="studio-button studio-icon" title="净空画布 (Tab)" aria-label="净空画布" onClick={onToggleZen}>
           <Maximize2 size={16} />
-        </button>
+        </button></>}
       </div>
     </header>
   );
