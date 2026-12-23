@@ -110,7 +110,7 @@ function initialInspectorGroup(): InspectorGroup | null {
 
 function isCompactViewport() {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia('(max-width: 767px)').matches;
+  return window.matchMedia('(max-width: 1024px)').matches;
 }
 
 function restoredInspectorGroup(value: string | null | undefined): InspectorGroup | null | undefined {
@@ -231,18 +231,9 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       if (leftOpen && rightOpen) return 'left';
       return leftOpen ? 'left' : rightOpen ? 'right' : null;
     }
-    if (!session) return null;
-    const rightOpen = !viewer && activeGroup !== null;
-    if (leftOpen && rightOpen) return rightToolDirect ? 'right' : 'left';
-    if (leftOpen) return 'left';
-    if (rightOpen) return 'right';
-    return null;
+    // Leave the map accessible on entry, even with a saved desktop drawer preference.
+    return rightToolDirect ? 'right' : null;
   });
-  const lastSideRef = useRef<'left' | 'right' | null>(
-    restore
-      ? (restore.activeGroup ? 'right' : restore.leftOpen ? 'left' : null)
-      : rightToolDirect ? 'right' : requestedTool === 'route' ? 'left' : null
-  );
   const compactRef = useRef(compact);
   compactRef.current = compact;
   const compactPanelRef = useRef(compactPanel);
@@ -269,7 +260,6 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
         compactPanelRef.current = null;
         setCompactPanel(null);
         leftVisibleRef.current = false;
-        lastSideRef.current = 'left';
         return;
       }
       leftOpenRef.current = true;
@@ -278,7 +268,6 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       compactPanelRef.current = 'left';
       setCompactPanel('left');
       leftVisibleRef.current = true;
-      lastSideRef.current = 'left';
       return;
     }
     const next = !leftOpenRef.current;
@@ -286,13 +275,12 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     setLeftOpen(next);
     leftVisibleRef.current = next;
     writeEditorPreference(LEFT_DRAWER_KEY, String(next));
-    if (next) lastSideRef.current = 'left';
   }, [session]);
   const toggleZen = useCallback(() => setZenMode((active) => !active), []);
 
   useEffect(() => {
     if (!session) return;
-    const query = window.matchMedia('(max-width: 767px)');
+    const query = window.matchMedia('(max-width: 1024px)');
     const update = () => setCompact(query.matches);
     update();
     query.addEventListener('change', update);
@@ -305,15 +293,11 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
 
   useEffect(() => {
     if (session && compact && !prevCompactRef.current) {
-      const rightOpen = !viewer && activeGroup !== null;
-      const nextPanel = leftOpen && rightOpen
-        ? (lastSideRef.current === 'right' ? 'right' : 'left')
-        : leftOpen ? 'left' : rightOpen ? 'right' : null;
-      compactPanelRef.current = nextPanel;
-      setCompactPanel(nextPanel);
+      compactPanelRef.current = null;
+      setCompactPanel(null);
     }
     prevCompactRef.current = compact;
-  }, [compact, session, viewer, leftOpen, activeGroup]);
+  }, [compact, session]);
 
   const consumedTool = useRef<number | undefined>(requestedTool ? toolRequest?.nonce : undefined);
   useEffect(() => {
@@ -324,17 +308,15 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     if (requestedTool === 'route') {
       leftOpenRef.current = true;
       setLeftOpen(true);
-      lastSideRef.current = 'left';
       if (session && compact) {
-        compactPanelRef.current = 'left';
-        setCompactPanel('left');
+        compactPanelRef.current = null;
+        setCompactPanel(null);
       }
       return;
     }
     if (viewer) return;
     objectReturnGroupRef.current = null;
     setActiveGroup(requestedTool);
-    lastSideRef.current = 'right';
     if (session && compact) {
       compactPanelRef.current = 'right';
       setCompactPanel('right');
@@ -351,7 +333,6 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setCompactPanel(nextPanel);
       leftVisibleRef.current = false;
     }
-    lastSideRef.current = group ? 'right' : null;
   }
 
   const [title, setTitle] = useState(initial.title);
@@ -2334,7 +2315,6 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
     objectReturnGroupRef.current = current;
     activeGroupRef.current = OBJECT_GROUP;
     setActiveGroup(OBJECT_GROUP);
-    lastSideRef.current = 'right';
   }, [toolMode, viewer]);
 
   const selectNodeForMap = useCallback((id: string | null) => {
@@ -2374,7 +2354,6 @@ export default function App({ workspace }: { workspace?: WorkspaceProps }) {
       setActiveGroup(OBJECT_GROUP);
     }
     writeEditorPreference(RIGHT_DRAWER_KEY, OBJECT_GROUP);
-    lastSideRef.current = 'right';
     if (compactRef.current) {
       compactPanelRef.current = 'right';
       setCompactPanel('right');

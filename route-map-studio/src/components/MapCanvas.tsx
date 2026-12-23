@@ -1622,7 +1622,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       {/* Floating Bottom Interaction Toolbar */}
       {!zenMode && (
         <div className="edit-tools absolute bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-20 max-w-[calc(100%-24px)]">
-          <div className="flex items-center gap-0.5 bg-[var(--ui-glass)] backdrop-blur-md border border-[var(--ui-border-strong)] rounded-lg p-1 shadow-[var(--ui-shadow)] whitespace-nowrap overflow-x-auto max-w-full">
+          <div className="map-actions flex items-center gap-0.5 bg-[var(--ui-glass)] backdrop-blur-md border border-[var(--ui-border-strong)] rounded-lg p-1 shadow-[var(--ui-shadow)] whitespace-nowrap overflow-x-auto max-w-full">
             <button
               onClick={() => setToolMode('select')}
               aria-pressed={toolMode === 'select'}
@@ -1667,8 +1667,11 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
             <div className="w-px h-4 bg-[var(--ui-surface-3)] mx-1 shrink-0" />
 
-            {/* 5-mode transit selector */}
-            <div className="flex items-center gap-0.5 shrink-0">
+            <select aria-label="交通方式" className="compact-route-mode" value={defaultRouteMode}
+              onChange={event => setDefaultRouteMode(event.target.value as RouteMode)}>
+              {MODE_BUTTONS.map(mode => <option key={mode.id} value={mode.id}>{mode.label}</option>)}
+            </select>
+            <div className="route-modes flex items-center gap-0.5 shrink-0">
               {MODE_BUTTONS.map((mb) => {
                 const active = defaultRouteMode === mb.id;
                 return (
